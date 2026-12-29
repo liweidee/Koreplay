@@ -2,6 +2,10 @@ name: Sync self-signed plugin market
 run-name: Sync self-signed plugin market (${{ inputs.tag || 'latest' }}) by @${{ github.actor }}
 
 on:
+  workflow_run:
+    workflows: ["Build self-signed fork release"]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       tag:
@@ -24,6 +28,7 @@ defaults:
 jobs:
   sync:
     name: Sync liweidee/Koreplay-market
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -119,6 +124,9 @@ jobs:
             --dst-repo "$MARKET_REPOSITORY"
             --report-out "$RUNNER_TEMP/market-check.json"
           )
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_run" ]]; then
+            args+=(--skip-if-no-release)
+          fi
           if [[ -n "$INPUT_TAG" ]]; then
             args+=(--tag "$INPUT_TAG")
           fi

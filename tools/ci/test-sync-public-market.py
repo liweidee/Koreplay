@@ -69,6 +69,12 @@ class SyncPublicMarketTest(unittest.TestCase):
         chosen = MOD.select_latest_product_release(releases)
         self.assertEqual(chosen["tag_name"], "v2.0.0-fork.2")
 
+    def test_no_formal_release_has_a_distinct_skip_signal(self):
+        with self.assertRaises(MOD.NoProductRelease):
+            MOD.select_latest_product_release([
+                {"tag_name": "v2.0.0-fork.1", "draft": True, "prerelease": False, "published_at": "2026-12-09T11:21:48Z"},
+            ])
+
     def test_select_latest_product_release_rejects_ties(self):
         releases = [
             {"tag_name": "v2.0.0-fork.1", "draft": False, "prerelease": False, "published_at": "2026-12-09T11:21:48Z"},

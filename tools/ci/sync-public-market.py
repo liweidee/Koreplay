@@ -33,6 +33,10 @@ DOWNLOAD_PATTERNS = (
 TRANSIENT_HTTP_CODES = (408, 429, 500, 502, 503, 504)
 
 
+class NoProductRelease(ValueError):
+    pass
+
+
 def parse_iso8601(timestamp):
     return datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
 
@@ -92,7 +96,7 @@ def select_latest_product_release(releases):
     ]
     candidates.sort(key=lambda rel: parse_iso8601(rel["published_at"]), reverse=True)
     if not candidates:
-        raise ValueError("没有找到符合规范的正式产品构建")
+        raise NoProductRelease("没有找到符合规范的正式产品构建")
     if len(candidates) > 1 and candidates[0]["published_at"] == candidates[1]["published_at"]:
         raise ValueError("最新正式产品构建的发布时间并列，无法唯一确定来源")
     return candidates[0]
@@ -546,6 +550,8 @@ def main():
     parser.add_argument("--report-out", type=Path)
     parser.add_argument("--use-ssh-for-git", action="store_true")
     parser.add_argument("--skip-ci-check", action="store_true")
+    parser.add_argument("--skip-if-no-release", action="store_true",
+                        help="在自动触发且尚无正式 Release 时正常跳过，不将其视为失败")
     args = parser.parse_args()
 
     src_token = os.environ.get("SRC_GH_TOKEN") or os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
@@ -576,7 +582,19 @@ def main():
             f"标签 {tag} 不是预期的正式非草稿 Release",
         )
     else:
-        source_release = select_latest_product_release(src_gh.paginate(f"repos/{args.src_repo}/releases"))
+        try:
+            source_release = select_latest_product_release(src_gh.paginate(f"repos/{args.src_repo}/releases"))
+        except NoProductRelease as error:
+            if not args.skip_if_no_release:
+                raise
+            print(f"skip: {error}")
+            write_summary([
+                "## 自签名插件市场同步已跳过",
+                "",
+                f"- **原因**：`{args.src_repo}` 尚无正式的 `vX.Y.Z-fork.N` Release。",
+                "- 验证构建成功不会创建 Release，因此无需同步市场。",
+            ])
+            return
         tag = source_release["tag_name"]
 
     commit_info, _ = src_gh.request_json(

@@ -98,8 +98,9 @@ Fine-grained personal access token，并在 `liweidee/Koreplay` 的 Actions Secr
 2. 再手动运行同一工作流，保持 `verify_only=false` 和 `prerelease=false`。留空标签时，
    首次正式发布自动使用 `v2.0.0-fork.1`；同一应用版本后续依次为 `fork.2`、`fork.3`。
    从该 Release 下载 APK，在设备上确认自有指纹、双架构组件、首次安装与升级。
-3. 正式 Release 成功后，手动运行 `Sync self-signed plugin market`。脚本只接受非草稿、
-   非预发布的 `vX.Y.Z-fork.N`，核验成功构建记录和 Release 自带签名身份，再归档包并更新市场。
+3. 正式 Release 成功后，`Sync self-signed plugin market` 会自动运行；也可手动指定标签。
+   脚本只接受非草稿、非预发布的 `vX.Y.Z-fork.N`，核验成功构建记录和 Release 自带签名身份，
+   再归档包并更新市场。仅验证构建成功且尚无正式 Release 时，自动同步会正常跳过。
 
 首次自有签名发布没有旧基线，会包含本体和全部插件；后续只发布实际变化且兼容的组件。
 应用版本跟随上游，但插件、ABI、组件版本和 `hostApi` 仍由发布工具独立管理。
