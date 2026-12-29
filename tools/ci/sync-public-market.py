@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Synchronize a verified formal Koreplay release to Koreplay-site market/."""
+"""Synchronize a verified formal self-signed release to the fork's own market."""
 import argparse
 import base64
 import copy
@@ -20,7 +20,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-PRODUCT_TAG_RE = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+-build\.[1-9][0-9]*$")
+PRODUCT_TAG_RE = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+-fork\.[1-9][0-9]*$")
 ALLOWED_ABIS = ("all", "arm64-v8a", "armeabi-v7a")
 MAX_PACKAGE_BYTES = 100 * 1024 * 1024
 DOWNLOAD_PATTERNS = (
@@ -56,6 +56,29 @@ def save_json(path, obj):
 def check(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def release_signing_pin(plan):
+    pin = str(plan.get("signerSha256") or "").lower()
+    check(bool(re.fullmatch(r"[0-9a-f]{64}", pin)), "release.json 缺少有效的 signerSha256")
+    configured_pin = os.environ.get("KOREPLAY_RELEASE_CERT_SHA256", "").strip().lower()
+    if configured_pin:
+        check(configured_pin == pin, "release.json 签名证书与 KOREPLAY_RELEASE_CERT_SHA256 不一致")
+    return pin
+
+
+def bind_market_certificate(data, pin):
+    existing = str(data.get("releaseCertificateSha256") or "").lower()
+    if existing:
+        check(existing == pin, "发布证书与市场已绑定的证书不一致，拒绝混入另一套签名的包")
+        return
+    rows = [
+        row
+        for entry in data.get("currentEntries", data.get("entries", []))
+        for row in entry.get("versions", [])
+    ]
+    check(not rows, "市场已有安装包但缺少 releaseCertificateSha256，不能自动重新绑定证书")
+    data["releaseCertificateSha256"] = pin
 
 
 def select_latest_product_release(releases):
@@ -345,6 +368,7 @@ def prepare_local_outputs(repo_root, work, build_tools, source_release):
         return path
 
     plan = json.loads(verified_source("release.json").read_bytes())
+    pin = release_signing_pin(plan)
     expected = expected_release_inventory(plan)
     if not expected:
         return plan, {}, None, 0
@@ -358,12 +382,13 @@ def prepare_local_outputs(repo_root, work, build_tools, source_release):
     check(sums.get(report_path.name) == sha256_file(report_path), "market-compatibility.json 校验值不匹配")
 
     compat = load_compat_module(repo_root)
-    checker, pin = compat.verifier(), compat.release_certificate()
+    checker = compat.verifier()
     apksigner = resolve_tool(build_tools, "apksigner", ("apksigner.bat", "apksigner.exe"))
     aapt = resolve_tool(build_tools, "aapt", ("aapt.exe",))
 
     catalog_path = market / "catalog.json"
     data = json.loads(catalog_path.read_bytes())
+    bind_market_certificate(data, pin)
     before = json.dumps(data, sort_keys=True)
     entries = upgrade_catalog_entries(data)
     flat_hashes = {}
@@ -447,7 +472,7 @@ def prepare_local_outputs(repo_root, work, build_tools, source_release):
     write_lines(out_dir / "SHA256SUMS", [f"{flat_hashes[n]}  {n}" for n in sorted(flat_hashes, key=str.casefold)])
     save_json(catalog_path, data)
     check_report_path = work / "market-check.json"
-    audit = compat.scan_catalog(catalog_path, check_report_path, report_path)
+    audit = compat.scan_catalog(catalog_path, check_report_path, report_path, certificate=pin)
     data = json.loads(catalog_path.read_bytes())
     if json.dumps(data, sort_keys=True) != before:
         data["updatedAt"] = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
@@ -513,8 +538,8 @@ def write_summary(summary_lines):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--src-repo", default=os.environ.get("GITHUB_REPOSITORY", "ingriddaleusag-dotcom/Koreplay"))
-    parser.add_argument("--dst-repo", default=os.environ.get("PUBLIC_SITE_REPOSITORY", "ingriddaleusag-dotcom/Koreplay-site"))
+    parser.add_argument("--src-repo", default=os.environ.get("GITHUB_REPOSITORY", "liweidee/Koreplay"))
+    parser.add_argument("--dst-repo", default=os.environ.get("MARKET_REPOSITORY", "liweidee/Koreplay-market"))
     parser.add_argument("--tag", default="")
     parser.add_argument("--build-tools", default="")
     parser.add_argument("--work-dir", type=Path)
@@ -524,12 +549,12 @@ def main():
     args = parser.parse_args()
 
     src_token = os.environ.get("SRC_GH_TOKEN") or os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
-    dst_token = os.environ.get("PUBLIC_SITE_TOKEN") or ""
+    dst_token = os.environ.get("MARKET_TOKEN") or ""
     check(bool(src_token), "缺少读取源仓库所需的 SRC_GH_TOKEN / GH_TOKEN")
     if not args.use_ssh_for_git:
         check(
             bool(dst_token),
-            "缺少 PUBLIC_SITE_TOKEN Secret（需为指向 Koreplay-site 单仓库、具备 Contents: Read and write 权限的 Fine-Grained PAT）",
+            "缺少 KOREPLAY_MARKET_TOKEN Secret（需为指向 liweidee/Koreplay-market 单仓库、具备 Contents: Read and write 权限的 Fine-Grained PAT）",
         )
 
     src_gh = GitHubClient(src_token)

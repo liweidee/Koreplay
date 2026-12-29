@@ -96,7 +96,7 @@ def prepare_signing():
             "A POSIX runner is required to enforce owner-only file permissions."
         )
 
-    keystore_path = temporary_directory / "koreplay-release.jks"
+    keystore_path = temporary_directory / "koreplay-release.p12"
     properties_path = Path.cwd() / "keystore.properties"
     values = (
         ("storeFile", str(keystore_path)),

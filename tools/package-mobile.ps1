@@ -9,8 +9,9 @@ param(
 
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path (Split-Path -Parent $PSScriptRoot)).Path
+$releaseRepository = "liweidee/Koreplay"
 if (-not (Test-Path -LiteralPath (Join-Path $root "keystore.properties"))) {
-    throw "Official release signing configuration is required."
+    throw "Self-signed release signing configuration is required."
 }
 if (-not $JavaHome) {
     $jdkCandidates = @(
@@ -91,7 +92,7 @@ try {
             $filename = "$identity-$abi-v$($entry.Value.version).koreplugin"
             $source = Join-Path $baselineDirectory "plugins\$identity\$abi\$filename"
             if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
-                throw "-LocalBaseline cannot safely reuse the missing published package: $source. Run once without -LocalBaseline to restore the official inventory, or restore this exact local package. No download was attempted."
+                throw "-LocalBaseline cannot safely reuse the missing published package: $source. Run once without -LocalBaseline to restore the self-signed inventory, or restore this exact local package. No download was attempted."
             }
             Copy-Item -LiteralPath $source -Destination (Join-Path $destination $filename)
         }
@@ -115,7 +116,7 @@ try {
             if ($LASTEXITCODE -ne 0) { throw "Cannot inspect the plugin input comparison scheme." }
             if ($restored.sourceFingerprintScheme -ne $inputScheme) {
                 if (-not $restored.sourceCommit) {
-                    throw "-LocalBaseline needs the published source revision or recorded player input fingerprints. Restore the official baseline once without -LocalBaseline; no download was attempted."
+                    throw "-LocalBaseline needs the published source revision or recorded player input fingerprints. Restore the self-signed baseline once without -LocalBaseline; no download was attempted."
                 }
                 & $VerifierPython (Join-Path $PSScriptRoot "ci\plugin-inputs.py") --root $root --ref $restored.sourceCommit --output (Join-Path $published "source-inputs.json")
                 if ($LASTEXITCODE -ne 0) { throw "-LocalBaseline cannot read the published source from the local Git object store. Fetch that revision before using offline mode; no automatic download was attempted." }
@@ -131,7 +132,7 @@ try {
             if ($env:GITHUB_TOKEN) { $env:GH_TOKEN = $env:GITHUB_TOKEN }
             else {
                 if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
-                    throw "Set GH_TOKEN or install and authenticate GitHub CLI to restore the official baseline. Use -LocalBaseline for an existing offline inventory."
+                    throw "Set GH_TOKEN or install and authenticate GitHub CLI to restore the self-signed baseline. Use -LocalBaseline for an existing offline inventory."
                 }
                 $releaseToken = @(& gh auth token --hostname github.com)
                 if ($LASTEXITCODE -ne 0 -or -not $releaseToken) { throw "Cannot obtain GitHub authentication for the release baseline." }
@@ -139,8 +140,8 @@ try {
                 $releaseToken = $null
             }
         }
-        $restoreOutput = @(& $VerifierPython (Join-Path $PSScriptRoot "ci\restore-release-baseline.py") --root $root --dist $dist --published $published --repo ingriddaleusag-dotcom/Koreplay)
-        if ($LASTEXITCODE -ne 0) { throw "Cannot restore the official component baseline and its exact published packages." }
+        $restoreOutput = @(& $VerifierPython (Join-Path $PSScriptRoot "ci\restore-release-baseline.py") --root $root --dist $dist --published $published --repo $releaseRepository)
+        if ($LASTEXITCODE -ne 0) { throw "Cannot restore the self-signed component baseline and its exact published packages." }
         $restoreOutput | ForEach-Object { Write-Host $_ }
         $restoreResult = $restoreOutput[-1] | ConvertFrom-Json
         if ($restoreResult.baseline_source_commit) {
@@ -183,16 +184,16 @@ try {
             if (-not (Test-Path -LiteralPath $hostPath)) {
                 if ($LocalBaseline) { throw "-LocalBaseline requires the exact cached host APK for migration: $hostPath. No download was attempted." }
                 if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { throw "GitHub CLI is required for this legacy host fingerprint migration." }
-                $releaseTags = & gh release list --repo ingriddaleusag-dotcom/Koreplay --limit 100 --json tagName --jq '.[].tagName'
+                $releaseTags = & gh release list --repo $releaseRepository --limit 100 --json tagName --jq '.[].tagName'
                 if ($LASTEXITCODE -ne 0) { throw "Cannot locate the published host APK for migration." }
                 $hostTag = ""
                 foreach ($candidateTag in $releaseTags) {
-                    $names = @(& gh release view $candidateTag --repo ingriddaleusag-dotcom/Koreplay --json assets --jq '.assets[].name')
+                    $names = @(& gh release view $candidateTag --repo $releaseRepository --json assets --jq '.assets[].name')
                     if ($LASTEXITCODE -ne 0) { throw "Cannot inspect release assets for $candidateTag." }
                     if ($names -contains $hostAsset) { $hostTag = $candidateTag; break }
                 }
                 if (-not $hostTag) { throw "Cannot find the exact released host APK: $hostAsset" }
-                & gh release download $hostTag --repo ingriddaleusag-dotcom/Koreplay --pattern $hostAsset --dir $baselineDirectory --clobber
+                & gh release download $hostTag --repo $releaseRepository --pattern $hostAsset --dir $baselineDirectory --clobber
                 if ($LASTEXITCODE -ne 0) { throw "Cannot download the released host APK for $hostTag." }
             }
             & $VerifierPython (Join-Path $PSScriptRoot "ci\mobile-release.py") migrate-host-fingerprint --root $root --dist $dist --apk $hostPath

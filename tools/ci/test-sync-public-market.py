@@ -2,8 +2,10 @@
 """Unit tests for tools/ci/sync-public-market.py."""
 import importlib.util
 import json
+import os
 from pathlib import Path
 import unittest
+from unittest import mock
 
 
 def load_module():
@@ -18,6 +20,29 @@ MOD = load_module()
 
 
 class SyncPublicMarketTest(unittest.TestCase):
+    def test_release_uses_its_own_signing_certificate(self):
+        pin = "a" * 64
+        self.assertEqual(MOD.release_signing_pin({"signerSha256": pin}), pin)
+        with self.assertRaises(ValueError):
+            MOD.release_signing_pin({})
+        with mock.patch.dict(os.environ, {"KOREPLAY_RELEASE_CERT_SHA256": "b" * 64}):
+            with self.assertRaises(ValueError):
+                MOD.release_signing_pin({"signerSha256": pin})
+
+    def test_market_binds_first_certificate_and_rejects_rotation(self):
+        pin = "a" * 64
+        data = {"currentEntries": [{"id": "host", "versions": []}]}
+        MOD.bind_market_certificate(data, pin)
+        self.assertEqual(data["releaseCertificateSha256"], pin)
+        MOD.bind_market_certificate(data, pin)
+        with self.assertRaises(ValueError):
+            MOD.bind_market_certificate(data, "b" * 64)
+
+    def test_unbound_nonempty_market_requires_explicit_migration(self):
+        data = {"currentEntries": [{"id": "host", "versions": [{"version": "1.0.0"}]}]}
+        with self.assertRaises(ValueError):
+            MOD.bind_market_certificate(data, "a" * 64)
+
     def test_legacy_clients_get_apk_updates_but_keep_original_plugin_inventory(self):
         catalog = {"entries": [{"id": "host", "kind": "host", "versions": ["old"]},
                                {"id": "ui", "kind": "plugin", "versions": ["old"]}]}
@@ -34,19 +59,20 @@ class SyncPublicMarketTest(unittest.TestCase):
     def test_select_latest_product_release_filters_and_orders(self):
         releases = [
             {"tag_name": "toolchain-llvm14-pluto", "draft": False, "prerelease": False, "published_at": "2026-12-10T00:00:00Z"},
-            {"tag_name": "v1.6.0-build.17", "draft": True, "prerelease": False, "published_at": "2026-12-10T01:00:00Z"},
-            {"tag_name": "v1.6.0-build.18", "draft": False, "prerelease": True, "published_at": "2026-12-10T02:00:00Z"},
-            {"tag_name": "v1.6.0-build.15", "draft": False, "prerelease": False, "published_at": "2026-12-09T08:00:18Z"},
-            {"tag_name": "v1.6.0-build.16", "draft": False, "prerelease": False, "published_at": "2026-12-09T11:21:48Z"},
-            {"tag_name": "v1.6.0-build.0", "draft": False, "prerelease": False, "published_at": "2026-12-11T00:00:00Z"},
+            {"tag_name": "v2.0.0-fork.2", "draft": True, "prerelease": False, "published_at": "2026-12-10T01:00:00Z"},
+            {"tag_name": "v2.0.0-fork.3", "draft": False, "prerelease": True, "published_at": "2026-12-10T02:00:00Z"},
+            {"tag_name": "v2.0.0-build.15", "draft": False, "prerelease": False, "published_at": "2026-12-10T02:30:00Z"},
+            {"tag_name": "v2.0.0-fork.1", "draft": False, "prerelease": False, "published_at": "2026-12-09T08:00:18Z"},
+            {"tag_name": "v2.0.0-fork.2", "draft": False, "prerelease": False, "published_at": "2026-12-09T11:21:48Z"},
+            {"tag_name": "v2.0.0-fork.0", "draft": False, "prerelease": False, "published_at": "2026-12-11T00:00:00Z"},
         ]
         chosen = MOD.select_latest_product_release(releases)
-        self.assertEqual(chosen["tag_name"], "v1.6.0-build.16")
+        self.assertEqual(chosen["tag_name"], "v2.0.0-fork.2")
 
     def test_select_latest_product_release_rejects_ties(self):
         releases = [
-            {"tag_name": "v1.6.0-build.15", "draft": False, "prerelease": False, "published_at": "2026-12-09T11:21:48Z"},
-            {"tag_name": "v1.6.0-build.16", "draft": False, "prerelease": False, "published_at": "2026-12-09T11:21:48Z"},
+            {"tag_name": "v2.0.0-fork.1", "draft": False, "prerelease": False, "published_at": "2026-12-09T11:21:48Z"},
+            {"tag_name": "v2.0.0-fork.2", "draft": False, "prerelease": False, "published_at": "2026-12-09T11:21:48Z"},
         ]
         with self.assertRaises(ValueError):
             MOD.select_latest_product_release(releases)

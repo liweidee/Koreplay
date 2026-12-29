@@ -1,11 +1,11 @@
-name: Sync plugin market
-run-name: Sync plugin market (${{ inputs.tag || 'latest' }}) by @${{ github.actor }}
+name: Sync self-signed plugin market
+run-name: Sync self-signed plugin market (${{ inputs.tag || 'latest' }}) by @${{ github.actor }}
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: '源构建标签（留空自动选最新正式构建，如 v1.6.0-build.16）'
+        description: '源构建标签（留空自动选最新正式构建，如 v2.0.0-fork.1）'
         type: string
         default: ''
 
@@ -14,7 +14,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: public-site-${{ github.repository }}
+  group: self-signed-market-${{ github.repository }}
   cancel-in-progress: false
 
 defaults:
@@ -23,17 +23,16 @@ defaults:
 
 jobs:
   sync:
-    name: Sync Koreplay-site plugin market
+    name: Sync liweidee/Koreplay-market
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
       actions: read
-    environment: release
     env:
       SRC_GH_TOKEN: ${{ github.token }}
-      PUBLIC_SITE_REPOSITORY: ingriddaleusag-dotcom/Koreplay-site
-      PUBLIC_SITE_TOKEN: ${{ secrets.PUBLIC_SITE_TOKEN }}
+      MARKET_REPOSITORY: liweidee/Koreplay-market
+      MARKET_TOKEN: ${{ secrets.KOREPLAY_MARKET_TOKEN }}
       ANDROID_BUILD_TOOLS: '36.0.0'
     steps:
       - name: Require main branch
@@ -45,38 +44,23 @@ jobs:
             exit 1
           fi
 
-      - name: Validate credentials for plugin market sync
-        id: creds
+      - name: Validate market repository credential
         env:
-          HAS_DEPLOY_KEY: ${{ secrets.PUBLIC_SITE_DEPLOY_KEY != '' }}
+          HAS_MARKET_TOKEN: ${{ secrets.KOREPLAY_MARKET_TOKEN != '' }}
         run: |
-          if [[ -z "${PUBLIC_SITE_TOKEN:-}" && "$HAS_DEPLOY_KEY" != "true" ]]; then
+          if [[ "$HAS_MARKET_TOKEN" != "true" ]]; then
             cat >&2 <<'EOF'
-          缺少 Secret: PUBLIC_SITE_TOKEN。
-          请在 Koreplay 仓库 Settings -> Secrets and variables -> Actions 中新增 PUBLIC_SITE_TOKEN：
+          缺少 Secret: KOREPLAY_MARKET_TOKEN。
+          请在 liweidee/Koreplay 的 Settings -> Secrets and variables -> Actions 中新增：
+          - 名称：KOREPLAY_MARKET_TOKEN
           - 类型：Fine-grained personal access token
-          - Repository access：仅选择 ingriddaleusag-dotcom/Koreplay-site
+          - Repository access：仅选择 liweidee/Koreplay-market
           - Permissions：仅勾选 Contents: Read and write
           EOF
             exit 1
           fi
-          if [[ -z "${PUBLIC_SITE_TOKEN:-}" && "$HAS_DEPLOY_KEY" == "true" ]]; then
-            echo "use_ssh=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "use_ssh=false" >> "$GITHUB_OUTPUT"
-          fi
 
       - uses: actions/checkout@v4
-
-      - name: Configure SSH deploy key fallback
-        if: steps.creds.outputs.use_ssh == 'true'
-        uses: webfactory/ssh-agent@v0.9.0
-        with:
-          ssh-private-key: ${{ secrets.PUBLIC_SITE_DEPLOY_KEY }}
-
-      - name: Trust GitHub SSH host
-        if: steps.creds.outputs.use_ssh == 'true'
-        run: mkdir -p ~/.ssh && ssh-keyscan github.com >> ~/.ssh/known_hosts
 
       - name: Set up Java 21
         uses: actions/setup-java@v4
@@ -132,7 +116,7 @@ jobs:
         run: |
           args=(
             --src-repo "$GITHUB_REPOSITORY"
-            --dst-repo "$PUBLIC_SITE_REPOSITORY"
+            --dst-repo "$MARKET_REPOSITORY"
             --report-out "$RUNNER_TEMP/market-check.json"
           )
           if [[ -n "$INPUT_TAG" ]]; then
@@ -140,9 +124,6 @@ jobs:
           fi
           if [[ -n "$BT_DIR" ]]; then
             args+=(--build-tools "$BT_DIR")
-          fi
-          if [[ -z "${PUBLIC_SITE_TOKEN:-}" ]]; then
-            args+=(--use-ssh-for-git)
           fi
           python3 tools/ci/sync-public-market.py "${args[@]}"
 

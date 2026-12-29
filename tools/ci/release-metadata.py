@@ -8,8 +8,8 @@ import urllib.request
 from pathlib import Path
 
 
-def next_build_number(version, refs):
-    pattern = re.compile(rf"refs/tags/v{re.escape(version)}-build\.(\d+)")
+def next_fork_number(version, refs):
+    pattern = re.compile(rf"refs/tags/v{re.escape(version)}-fork\.(\d+)")
     numbers = [int(match.group(1)) for ref in refs if (match := pattern.fullmatch(ref))]
     return max(numbers, default=0) + 1
 
@@ -27,10 +27,14 @@ def api_get(url, token):
 def main():
     version = re.search(r"versionName\s+['\"]([^'\"]+)['\"]", Path("app-mobile/build.gradle").read_text(encoding="utf-8")).group(1)
     tag = os.environ.get("RELEASE_TAG", "").strip()
+    if os.environ.get("GITHUB_REPOSITORY", "").lower() != "liweidee/koreplay":
+        raise SystemExit("This fork release workflow must run from liweidee/Koreplay")
     if not tag:
-        refs_url = f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}/git/matching-refs/tags/v{version}-build."
+        refs_url = f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}/git/matching-refs/tags/v{version}-fork."
         refs = api_get(refs_url, os.environ["GH_TOKEN"])
-        tag = f"v{version}-build.{next_build_number(version, (item['ref'] for item in refs))}"
+        tag = f"v{version}-fork.{next_fork_number(version, (item['ref'] for item in refs))}"
+    elif not re.fullmatch(rf"v{re.escape(version)}-fork\.[1-9]\d*", tag):
+        raise SystemExit(f"Release tag must match v{version}-fork.N")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", tag) or ".." in tag or tag.endswith((".", ".lock")):
         raise SystemExit("Tag must be 1-80 letters, digits, dots, underscores or hyphens, without '..' or a trailing dot/.lock")
     endpoint = f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}/git/ref/tags/{tag}"

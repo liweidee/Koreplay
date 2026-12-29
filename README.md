@@ -4,6 +4,13 @@
 
 <h1 align="center">Koreplay</h1>
 
+> [!IMPORTANT]
+> 本仓库是 `liweidee/Koreplay` 自签名分支，不是 Koreplay 官方发行渠道。请只从
+> [本仓库 Releases](https://github.com/liweidee/Koreplay/releases) 获取 APK 与插件，
+> 并使用[自签名插件市场](https://liweidee.github.io/Koreplay-market/market/catalog.json)。
+> 自签名版与官方版使用不同证书，不能互相覆盖升级；完整发布与密钥说明见
+> [自签名构建与发布](docs/FORK_RELEASE.md)。
+
 <p align="center">
   <strong>为 Android 手机和平板设计的媒体播放器，兼容 TVBox 配置。</strong><br>
   支持点播、直播、短剧与小说/漫画/听书阅读，按需安装播放器和扩展，自定义首页与导航，在多台设备间同步追剧进度。
@@ -18,12 +25,12 @@
 
 <p align="center">
   <a href="https://ingriddaleusag-dotcom.github.io/Koreplay-site/"><strong>官方网站</strong></a> ·
-  <a href="https://github.com/ingriddaleusag-dotcom/Koreplay/releases/"><strong>下载安装包</strong></a> ·
+  <a href="https://github.com/liweidee/Koreplay/releases/"><strong>下载自签名安装包</strong></a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#功能概览">功能概览</a> ·
   <a href="#常见问题">常见问题</a> ·
   <a href="#开发指南">开发指南</a> ·
-  <a href="https://github.com/ingriddaleusag-dotcom/Koreplay/issues">反馈问题</a> ·
+  <a href="https://github.com/liweidee/Koreplay/issues">反馈问题</a> ·
   <a href="https://linux.do">LINUX DO</a>
 </p>
 
@@ -35,11 +42,11 @@
 
 准备一台 **Android 8.0 及以上的 ARM 手机或平板**，以及你有权使用的媒体接口。Koreplay 不内置媒体源，也不托管或分发影视及直播内容。
 
-1. **安装本体。** 从 [GitHub Releases](https://github.com/ingriddaleusag-dotcom/Koreplay/releases/) 下载并安装文件名含 `mobile-universal` 的 `.apk`。同一个 APK 兼容 ARM32 和 ARM64。
-2. **连接插件市场。** 首次打开应用，点「文件管理」旁的「插件管理」→「浏览插件市场」→「添加 JSON 市场源」。粘贴以下地址，点「保存并连接」。
+1. **安装本体。** 从 [本仓库 Releases](https://github.com/liweidee/Koreplay/releases/) 下载并安装文件名含 `mobile-universal` 的 `.apk`。同一个 APK 兼容 ARM32 和 ARM64。若设备已安装官方版，需先备份数据并卸载官方版，因为两者的签名不同。
+2. **连接插件市场。** 新安装默认连接自签名插件市场，无需手动填写。如果曾配置过其他来源，在「文件管理」旁的「插件管理」→「浏览插件市场」→「编辑市场源与线路」中填写并保存：
 
    ```text
-   https://ingriddaleusag-dotcom.github.io/Koreplay-site/market/catalog.json
+   https://liweidee.github.io/Koreplay-market/market/catalog.json
    ```
 
 3. **安装界面和播放器。** 首次使用建议装 **Koreplay 界面 + Media3 / Exo 播放器**。如果接口依赖脚本，再按[插件选择表](#插件选择)安装对应的运行环境。按提示重新打开应用，看到主界面即表示界面插件已加载。
@@ -302,7 +309,7 @@ flowchart TD
 
 ## 反馈与贡献
 
-**报告问题**　先在[公开 Issues](https://github.com/ingriddaleusag-dotcom/Koreplay-site/issues) 搜索相似问题。新建问题时，请附上复现步骤、预期和实际结果、本体与插件版本、Android 版本及 ABI。可在「设置 → 服务与存储 → 日志与诊断」获取日志，分享前请移除账号、Cookie、令牌、授权链接和私有接口地址。
+**报告问题**　自签名构建请在本仓库的 [Issues](https://github.com/liweidee/Koreplay/issues) 搜索并反馈，不要提交到 Koreplay 官方项目。新建问题时，请附上复现步骤、预期和实际结果、本体与插件版本、Android 版本及 ABI。可在「设置 → 服务与存储 → 日志与诊断」获取日志，分享前请移除账号、Cookie、令牌、授权链接和私有接口地址。
 
 **参与开发**　较大改动请先在[源码仓库](https://github.com/ingriddaleusag-dotcom/Koreplay/issues)讨论范围。[提交 PR](https://github.com/ingriddaleusag-dotcom/Koreplay/pulls) 时说明动机、改动和验证方法。
 

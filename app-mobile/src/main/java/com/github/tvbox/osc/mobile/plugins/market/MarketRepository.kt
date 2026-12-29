@@ -44,7 +44,12 @@ internal class MarketRepository(private val context: Context) {
     private val cache = File(context.noBackupFilesDir, "market/catalog.json")
     private val cacheLock = Any()
     private val network = MarketNetwork()
-    val sourceUrl: String get() = preferences.getString("source", "").orEmpty()
+    val sourceUrl: String
+        get() = if (preferences.contains("source")) {
+            preferences.getString("source", "").orEmpty()
+        } else {
+            DEFAULT_MARKET_URL
+        }
     val proxyPrefix: String get() = preferences.getString("proxy", "").orEmpty()
     val checkedAt: Long get() = preferences.getLong("checkedAt", 0)
     val homeUpdateNoticesEnabled: Boolean get() = preferences.getBoolean("homeNotices", true)
@@ -209,6 +214,10 @@ internal class MarketRepository(private val context: Context) {
         const val MAX_APK_BYTES = 512L * 1024 * 1024
     }
 }
+
+// A signed fork must never bootstrap from a market whose packages carry another signer.
+internal const val DEFAULT_MARKET_URL =
+    "https://liweidee.github.io/Koreplay-market/market/catalog.json"
 
 /** Standalone, cancellable transport with Android's normal TLS trust and hostname verification. */
 internal class MarketNetwork(private val calls: Call.Factory = OkHttpClient.Builder()

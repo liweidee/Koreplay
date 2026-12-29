@@ -1,11 +1,11 @@
-name: Build and release APK
-run-name: Incremental mobile release by @${{ github.actor }}
+name: Build self-signed fork release
+run-name: Self-signed mobile release by @${{ github.actor }}
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release 标签（留空自动生成，不能复用已有标签）'
+        description: '自有 Release 标签（留空生成 v<版本>-fork.N，不能复用已有标签）'
         type: string
         default: ''
       prerelease:
@@ -51,6 +51,10 @@ jobs:
         env:
           REF: ${{ github.ref }}
         run: |
+          if [[ "$GITHUB_REPOSITORY" != "liweidee/Koreplay" ]]; then
+            echo "This workflow only publishes the liweidee/Koreplay fork" >&2
+            exit 1
+          fi
           if [[ "$REF" != "refs/heads/main" ]]; then
             echo "Release must be dispatched from main, got $REF" >&2
             exit 1
@@ -370,7 +374,7 @@ jobs:
           mapfile -d '' -t release_assets < <(find "$release_dir" -type f ! -name 'release-notes.md' -print0 | sort -z)
           gh release create "$RELEASE_TAG" "${release_assets[@]}" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Koreplay $RELEASE_TAG" --notes-file "$release_dir/release-notes.md" \
+            --title "Koreplay 自签名版 $RELEASE_TAG" --notes-file "$release_dir/release-notes.md" \
             "${flags[@]}"
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json url --jq .url >> "$GITHUB_STEP_SUMMARY"
       - name: Collect interface manifests for upgrade verification
@@ -403,37 +407,4 @@ jobs:
           if-no-files-found: ignore
       - name: Remove signing material
         if: always()
-        run: rm -f -- keystore.properties "$RUNNER_TEMP/koreplay-release.jks"
-
-  publish-site:
-    if: ${{ !inputs.verify_only }}
-    name: Update public website and version metadata
-    needs: [prepare, build]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    environment: release
-    env:
-      GH_TOKEN: ${{ github.token }}
-      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
-      PUBLIC_SITE_REPOSITORY: ingriddaleusag-dotcom/Koreplay-site
-    steps:
-      - uses: actions/checkout@v4
-      - uses: webfactory/ssh-agent@v0.9.0
-        with:
-          ssh-private-key: ${{ secrets.PUBLIC_SITE_DEPLOY_KEY }}
-      - name: Trust GitHub SSH host
-        run: mkdir -p ~/.ssh && ssh-keyscan github.com >> ~/.ssh/known_hosts
-      - name: Assemble public version metadata without installer links
-        run: python3 tools/ci/prepare-site.py --repo "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" --site-root website
-      - name: Verify restricted website catalog
-        run: python3 tools/ci/test-site-release.py
-      - name: Publish website files and metadata only
-        run: python3 tools/ci/sync-site.py --public-repo "$PUBLIC_SITE_REPOSITORY" --site-root website --tag "$RELEASE_TAG"
-      - name: Publish verified Android domain association
-        env:
-          PUBLIC_APP_LINKS_DEPLOY_KEY: ${{ secrets.PUBLIC_APP_LINKS_DEPLOY_KEY }}
-        run: python3 tools/ci/sync-app-links.py --public-repo ingriddaleusag-dotcom/ingriddaleusag-dotcom.github.io --source website-domain
-      - name: Add site URL to run summary
-        run: 'echo "Official site: https://ingriddaleusag-dotcom.github.io/Koreplay-site/" >> "$GITHUB_STEP_SUMMARY"'
+        run: rm -f -- keystore.properties "$RUNNER_TEMP/koreplay-release.p12"

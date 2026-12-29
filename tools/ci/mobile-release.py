@@ -351,14 +351,14 @@ def publish(args):
                 old_apk = dist / "baseline" / name
             if not old_apk.is_file():
                 raise ValueError(f"Compatibility report needs the original baseline APK: {name}")
-            old_host = market.verifier().verify_protection(old_apk, market.release_certificate())
+            old_host = market.verifier().verify_protection(old_apk, protection["signerSha256"])
             if old_host["releaseVersion"] != previous["hostVersion"] or host_fingerprint(old_host) != previous["hostFingerprint"]:
                 raise ValueError(f"Baseline APK differs from the recorded release: {name}")
             hosts.append(old_apk)
             packages.extend(published / plugin_filename(*key.split("/"), entry["version"])
                             for key, entry in previous["plugins"].items())
         packages.extend(load_tool("restore-release-baseline").supported_ui(root, dist, published))
-        market_report = market.make_report(hosts, packages)
+        market_report = market.make_report(hosts, packages, certificate=protection["signerSha256"])
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     release = dist / "releases" / stamp
@@ -411,6 +411,7 @@ def publish(args):
     write_json(state_asset, {"versions": versions, "baseline": state})
     release_meta = {
         "releaseVersion": versions["hostVersion"],
+        "signerSha256": protection["signerSha256"],
         "changedHostContent": plan_data["hostChanged"],
         "changedPlugins": [{"id": key.split("/")[0], "abi": key.split("/")[1],
                              "version": component_versions(versions, key.split("/")[0])[key.split("/")[1]]} for key in plan_data["changedPlugins"]],
@@ -439,7 +440,11 @@ def publish(args):
 def write_notes(args):
     release = args.release.resolve()
     metadata = read_json(release / "release.json")
-    lines = [f"Mobile release `{args.tag}`.\n\n", "Changed installable packages:\n"]
+    lines = [
+        f"Koreplay 自签名分支的移动端发布 `{args.tag}`。",
+        "请仅从本仓库下载与之配套的本体和插件；官方 APK/插件不能替代本发布中的组件。\n\n",
+        "Changed installable packages:\n",
+    ]
     if metadata["changedHostContent"]:
         lines.append(f"- Host APK: `Koreplay-mobile-universal-v{metadata['releaseVersion']}.apk`\n")
     for plugin in metadata["changedPlugins"]:

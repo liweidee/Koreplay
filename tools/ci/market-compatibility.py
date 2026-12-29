@@ -5,15 +5,19 @@ from functools import lru_cache
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
+import re
 from urllib.parse import unquote, urlsplit
 
 
 def release_certificate():
-    site = Path(__file__).resolve().parents[2] / "website-domain/.well-known/assetlinks.json"
-    targets = (entry["target"] for entry in json.loads(site.read_text(encoding="utf-8")))
-    target = next(item for item in targets if item.get("package_name") == "com.koreplay.mobile")
-    return target["sha256_cert_fingerprints"][0].replace(":", "").lower()
+    certificate = os.environ.get("KOREPLAY_RELEASE_CERT_SHA256", "").strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", certificate):
+        raise ValueError(
+            "Set KOREPLAY_RELEASE_CERT_SHA256 to this fork's public release certificate SHA-256"
+        )
+    return certificate
 
 
 def verifier():
@@ -131,7 +135,7 @@ def save(path, data):
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def scan_catalog(path, report_path=None, release_report=None):
+def scan_catalog(path, report_path=None, release_report=None, certificate=None):
     catalog = json.loads(path.read_text(encoding="utf-8"))
     host_paths, plugin_paths = [], []
     for entry in catalog.get("currentEntries", catalog["entries"]):
@@ -139,7 +143,7 @@ def scan_catalog(path, report_path=None, release_report=None):
             package = local_package(path, row)
             if package is not None:
                 (host_paths if entry["kind"] == "host" else plugin_paths).append(package)
-    report = make_report(host_paths, plugin_paths)
+    report = make_report(host_paths, plugin_paths, certificate=certificate)
     before = json.dumps(catalog, sort_keys=True)
     # Prefer fresh checks of market packages; a release report can also cover a
     # catalog URL which is not mirrored on disk. Both are matched by file hash.
