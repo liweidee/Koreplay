@@ -54,6 +54,16 @@ def package_bytes(package, include_digest=True):
 
 
 class BaselineSelectionTests(unittest.TestCase):
+    def test_fork_does_not_inherit_upstream_signed_ui(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            policy = root / "tools/plugin-api/supported-ui.json"
+            policy.parent.mkdir(parents=True)
+            policy.write_text('{"mode":"none"}', encoding="utf-8")
+            client = Mock()
+            self.assertEqual(baseline.supported_ui(root, root / "dist", root / "published", client), [])
+            client.get.assert_not_called()
+
     def test_newer_toolchain_and_drafts_do_not_reset_product_baseline(self):
         expected = release("v1.6.0-build.6", [asset(baseline.STATE_ASSET)], day=20)
         releases = [release("toolchain-llvm14-pluto", [asset("koreplay-ollvm-abc.tar.gz")], day=26),

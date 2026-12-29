@@ -365,6 +365,8 @@ def run_mobile_release(root, dist, command, state_file=None):
 def supported_ui(root, dist, published, client=None):
     """Keep the supported UI originals even when the versioning baseline moves."""
     policy = json.loads((root / "tools/plugin-api/supported-ui.json").read_text(encoding="utf-8"))
+    if policy.get("mode") == "none":
+        return []
     version, pins = policy["version"], policy["sha256"]
     require(VERSION.fullmatch(version) and set(pins) == set(ABIS) and all(SHA256.fullmatch(v) for v in pins.values()),
             "Invalid supported UI policy")
