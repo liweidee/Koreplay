@@ -1,0 +1,30 @@
+#!/bin/sh
+set -eu
+
+repo_root=$(git rev-parse --show-toplevel)
+python_bin=${FORK_CONTRACT_PYTHON:-}
+
+if [ -z "$python_bin" ]; then
+    if command -v python3 >/dev/null 2>&1; then
+        python_bin=python3
+    elif command -v python >/dev/null 2>&1; then
+        python_bin=python
+    else
+        echo "Fork contract: FAIL - python3/python not found" >&2
+        exit 1
+    fi
+fi
+
+contract_file="$repo_root/tools/ci/verify-fork-contract.py"
+expected_contract_sha256='39f16d6caf23f27bc01ec715f338ee5e11c4feb623e76798f6d787887f0c4837'
+actual_contract_sha256=$(
+    "$python_bin" -c 'import hashlib, pathlib, sys; data = pathlib.Path(sys.argv[1]).read_bytes().replace(b"\r\n", b"\n"); print(hashlib.sha256(data).hexdigest())' "$contract_file"
+)
+
+if [ "$actual_contract_sha256" != "$expected_contract_sha256" ]; then
+    echo "Fork contract: FAIL - verify-fork-contract.py changed unexpectedly" >&2
+    echo "Review the new contract, run its positive/negative tests, then update the pinned hash in .githooks/pre-commit." >&2
+    exit 1
+fi
+
+exec "$python_bin" "$contract_file" --staged

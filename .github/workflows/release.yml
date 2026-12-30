@@ -60,6 +60,8 @@ jobs:
             exit 1
           fi
       - uses: actions/checkout@v4
+      - name: Verify self-signed Fork contract
+        run: python3 tools/ci/verify-fork-contract.py
       - name: Validate release request
         id: metadata
         env:

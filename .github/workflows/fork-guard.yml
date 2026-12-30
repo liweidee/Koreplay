@@ -1,0 +1,22 @@
+name: Fork contract guard
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  contract:
+    name: Verify self-signed Fork contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify Fork contract
+        run: python3 tools/ci/verify-fork-contract.py
+      - name: Test Fork contract positive and negative cases
+        run: python3 tools/ci/test-fork-contract.py -v

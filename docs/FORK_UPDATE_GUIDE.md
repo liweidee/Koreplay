@@ -1,458 +1,419 @@
-# 自签名 Fork 同步上游操作手册
+# 自签名 Fork 同步上游与 AI 门禁手册
 
-本手册适用于当前仓库：
+本手册同时面向人工操作者和 AI 助手。目标是把官方更新合入自签名 Fork，同时证明
+签名、发布、插件市场和密钥边界没有被覆盖。
 
-| 角色 | 仓库 | 分支 |
+## 1. 仓库与发布边界
+
+| 角色 | 仓库 | 默认分支 | 权限 |
+| --- | --- | --- | --- |
+| 自有 Fork | `https://github.com/liweidee/Koreplay.git` | `main` | 可写 |
+| 官方上游 | `https://github.com/ingriddaleusag-dotcom/Koreplay.git` | `main` | 只读 |
+| 自有插件市场 | `https://github.com/liweidee/Koreplay-market.git` | `main` | 仅市场同步令牌可写 |
+
+固定规则：
+
+- 合并期间不直接操作 `main`，先在 `sync/upstream-YYYYMMDD-HHmm` 上完成合并和验证。
+- 官方代码合并、推送 `main` 都不会自动发布 APK。正式发布必须人工触发。
+- 先运行 `verify_only=true`，成功后再人工运行 `verify_only=false`。
+- 正式 Release 成功后，市场通过 `workflow_run` 自动同步；也保留手动补同步。
+- 自有应用版本跟随官方功能版本；自有 Release 标签只使用 `vX.Y.Z-fork.N`。
+- 不覆盖、不移动、不重建已发布标签、市场归档、keystore 和证书绑定。
+
+## 2. 文件保护清单与覆盖后果
+
+### 2.1 Fork 专属文件
+
+这些文件允许吸收上游的通用修复，但其 Fork 行为必须人工合并，禁止用上游整文件覆盖。
+
+| 文件 | 级别 | 必须保留的 Fork 行为 | 被覆盖后的后果 |
+| --- | --- | --- | --- |
+| `.github/workflows/release.yml` | P0 | 工作流名 `Build self-signed fork release`；仅 `liweidee/Koreplay` 可发布；签名前调用合同；PKCS12 临时文件；可选工具链缺失时继续；无官方站点部署 | 可能向官方目标发布、首次构建 404、标签规则失效或市场无法自动触发 |
+| `.github/workflows/sync-public-market.yml` | P0 | `workflow_run` 监听发布工作流；目标 `liweidee/Koreplay-market`；仓库级 `KOREPLAY_MARKET_TOKEN`；无正式版时跳过；不挂签名 Environment | 市场不再同步、写错仓库、令牌缺失，或签名 Environment 权限扩大 |
+| `.github/workflows/fork-guard.yml` | P1 | 在 PR、推送和手动触发时只读运行合同与正反例测试 | 绕过本地 hook 的远端错误不再可见 |
+| `.githooks/pre-commit` | P0 | 固定校验器哈希、跨平台选择 Python、只检查暂存区 | 本地提交失去自动防线 |
+| `tools/ci/verify-fork-contract.py` | P0 | Fork 特有的发布/市场边界、CI 适配语义和敏感文件合同 | 自动门禁失去判定依据或放过关键覆盖 |
+| `tools/ci/test-fork-contract.py` | P1 | 正向兼容扩展通过、关键覆盖被拒绝的反例测试 | 无法发现门禁误放行或过度拦截 |
+| `tools/ci/test-release-metadata.py`、`test-release-baseline.py`、`test-sync-public-market.py` | P1 | 只保护 Fork 新增的 `fork.N`、`mode=none`、证书绑定和自动跳过测试，不锁定官方测试 | Fork 行为失去现有回归保护 |
+| `tools/ci/release-metadata.py` | P0 | 生成且只接受 `vX.Y.Z-fork.N` | 可能生成官方 `build.N` 标签、标签碰撞或错误版本被发布 |
+| `tools/ci/sync-public-market.py` | P0 | 只同步正式 `fork.N`；自有仓库；按 Release 的 `signerSha256` 验证；市场证书首次绑定后禁止轮换；自动无正式版时安全跳过 | 混入官方/其他证书插件，或错写官方市场 |
+| `tools/ci/mobile-release.py` | P0 | `release.json` 记录本次 `signerSha256`；旧基线与兼容报告按该证书验证 | 市场无法确认签名链，旧包可能被错误复用 |
+| `tools/ci/market-compatibility.py` | P0 | 不读取官方 `assetlinks.json`；证书由调用者或自有环境变量提供 | 用官方证书校验自有包，发布或市场同步必然错误失败 |
+| `tools/ci/prepare-signing.py` | P1 | Fork 改为生成 `koreplay-release.p12`，与发布清理路径一致 | 与工作流清理路径不一致或回退到旧临时文件名 |
+| `tools/ci/restore-release-baseline.py` | P0 | 支持 `supported-ui.json` 的 `mode=none`，不请求官方旧 UI | 首次或自有发布 404，或尝试复用官方签名 UI |
+| `tools/plugin-api/supported-ui.json` | P0 | 保持 `{"mode":"none","reason":"..."}` | 官方旧 UI 被当作自有兼容基线，发布失败或组件混签 |
+| `tools/ci/verify-upgrade.py` | P1 | 只改掉官方历史插件继承；升级验证改读本次自有签名身份 | 恢复官方签名历史插件下载或误用官方证书 |
+| `tools/package-mobile.ps1` | P1 | 本地基线和下载源均为 `liweidee/Koreplay` | 本地打包拉取官方包，签名不一致 |
+| `app-mobile/.../plugins/market/MarketRepository.kt` | P1 | 新安装默认 `https://liweidee.github.io/Koreplay-market/market/catalog.json`；显式清空仍可禁用 | 新用户连到官方市场，下载到无法验证的官方插件 |
+| `app-mobile/.../ui/settings/AboutDialog.kt` | P2 | 项目和市场链接指向 `liweidee` | 用户被导向官方安装包或错误支持渠道 |
+| `.gitignore` | P1 | 忽略 `*.jks`、`*.keystore`、`*.p12`、`*.pfx`、`keystore.properties`；放行 Fork 文档 | 私钥或密码文件误提交风险上升 |
+| `.gitattributes` | P2 | 保持 `.githooks/*` 为 LF，确保 Windows/macOS 都能执行 hook | hook 在 macOS 上可能因 CRLF 失效 |
+| `README.md` | P2 | 自签名提示、自有下载和默认市场说明 | 用户误装官方版本或把自签名问题报到官方项目 |
+| `docs/FORK_RELEASE.md` | P2 | 自有签名、Secret、Pages、发布步骤 | 运维步骤丢失，可能误改密钥或 Secret |
+| `docs/FORK_UPDATE_GUIDE.md` | P2 | 本手册 | 后续同步失去门禁和恢复流程 |
+
+`supported-ui.json` 只决定升级验证是否继承官方证书签名的旧 UI 包，不是 APK 预装插件清单。
+保留 `mode=none` 仅表示自有证书不继承官方旧 UI；未来自建预装策略属于新的产品配置，
+Fork 合同不会锁死它，只有主动把预装配置改造成 Fork 差异时才增加对应断言。
+
+### 2.2 仓库外不可变对象
+
+| 对象 | 禁止规则 | 后果 |
 | --- | --- | --- |
-| 自签名 Fork（origin） | `https://github.com/liweidee/Koreplay.git` | `main` |
-| 官方上游（只读） | `https://github.com/ingriddaleusag-dotcom/Koreplay.git` | `main` |
-| 自有插件市场 | `https://github.com/liweidee/Koreplay-market.git` | `main` |
+| 签名 keystore、四个 `ANDROID_*` Secret | 不生成、不替换、不输出、不提交 | 已发布 APK 和插件全部无法正常升级 |
+| 市场目录 `releaseCertificateSha256` | 首次绑定后不修改 | 市场拒绝后续同步，或客户端无法安装插件 |
+| 已发布 `v*-fork.*` 标签与市场 `packages/` | 不移动、不删除、不覆盖资产 | 升级链和兼容历史被破坏 |
 
-本流程的目标是：把官方新代码合入自签名仓库，同时保留自有签名、发布工作流、
-`fork.N` 标签和插件市场。不要直接在 `main` 上试合并，不要把上游改成可写远端，
-不要强推已经发布的 `main` 或移动已发布标签。
+`applicationId`、namespace、scheme、签名 Base64 严格性、权限位和官方 Secret
+处理逻辑属于官方既有实现，不在 Fork 合同中重复检查。只有将来主动把它们改造成 Fork
+差异时，才同步扩展合同和测试。
 
-以下命令均面向 Windows PowerShell。请在同一 PowerShell 窗口中执行，并确保
-`git`、`python` 和 GitHub CLI 已登录对应账号。
+### 2.3 通常接受上游的文件
 
-## 0. PowerShell 多行命令的安全粘贴规则
+普通业务代码、UI、数据库迁移、字幕、推荐、设置搜索、插件 API 的普通修复，以及
+`core/`、`third_party/` 和正常测试默认接受上游。涉及签名、插件加密、资源合同、
+`hostApi`、数据库破坏性迁移时，即使文件不在上表，也必须停下来专项审查。
 
-推荐使用 PowerShell 7 的 `pwsh`，先确认版本：
+## 3. AI 门禁
 
-```powershell
-$PSVersionTable.PSVersion
+AI 在报告“同步完成”前必须按顺序给出证据。任一 P0 检查缺失即结论为 `FAIL`，不得用
+“看起来没问题”代替命令结果。
+
+### 本地自动合同门禁
+
+仓库提供轻量脚本 `tools/ci/verify-fork-contract.py` 和 `.githooks/pre-commit`。每个克隆
+只需启用一次本地 hooks 路径，不改变 `git add / git commit / git push` 的原操作方式：
+
+```text
+git config core.hooksPath .githooks && git update-index --chmod=+x .githooks/pre-commit
 ```
 
-本手册中每个需要连续执行的多行 `powershell` 代码块都写成点执行脚本块：
+之后执行 `git commit` 时，hook 自动检查**即将进入提交的暂存区内容**。它检查语义不变量，
+不锁定整文件哈希，因此官方增加 job、步骤、依赖、业务代码或兼容重构可以通过；只有破坏
+`fork.N`、自有市场、自有证书链、可选工具链修复等 Fork 差异时才失败。提交前也可手动运行
+`python tools/ci/verify-fork-contract.py`（Windows）或
+`python3 tools/ci/verify-fork-contract.py`（macOS）。
+hook 在启动校验器前还会核对 `verify-fork-contract.py` 的规范化 SHA-256，防止校验器
+本身被静默替换；经审查要修改合同时，必须同时运行正反例测试并更新 hook 中的哈希。
 
-```powershell
-. {
-    # 多条命令放在脚本块内部
-    Write-Output '第一行不会单独执行'
-    Write-Output '只有接受整个脚本块后才开始'
-}
+发布工作流的 `prepare` 在读取 Release 元数据前自动调用同一脚本；独立的
+`Fork contract guard` 工作流也会在 PR、推送 `main` 和手动触发时以只读权限检查。
+仍不需要配置 PR 或 GitHub Ruleset，正常的人工验证、正式发布步骤不变。本地门禁用于
+尽早阻止误提交，远端两层用于发现绕过或漏检，均不替代下方 A–E 完整门禁。
+
+### Gate A：合并前
+
+必须记录：
+
+- 当前日期、工作目录、当前分支、`git status --porcelain` 必须为空。
+- `origin/main`、`upstream/main`、合并前 `main` 的完整或短 SHA。
+- 已创建 `backup/main-before-sync-*` 和 `sync/upstream-*`。
+- `git log --oneline main..upstream/main` 的官方提交数量。
+- `git diff --name-status main...upstream/main` 是否触及 2.1 中的文件。
+- 本机未提交文档或改动已先提交，或用明确命名的 stash 保存。
+
+### Gate B：合并与冲突
+
+必须记录：
+
+- 合并命令退出状态，以及是否有冲突文件。
+- 对每个冲突文件采用 `manual`、`ours` 或 `theirs-full` 的哪种策略及理由。
+- 对 P0 文件禁止不加审查地 `theirs-full`。
+- `git diff --name-only --diff-filter=U` 为空。
+- 全仓库相关源码中不存在冲突标记。
+- 本地合同门禁已输出 `Fork contract: PASS`。
+
+### Gate C：工程验证
+
+下列测试全部退出 0，并记录每项测试输出的测试数量：
+
+```text
+tools/ci/test-release-metadata.py
+tools/ci/test-release-baseline.py
+tools/ci/test-sync-public-market.py
+tools/ci/test-mobile-release.py
+tools/ci/test-protection.py
+tools/ci/test-plugin-inputs.py
+tools/ci/test-plugin-reuse.py
 ```
 
-这样做的原因：
+本机没有 Android SDK 时，不能声称 Kotlin/原生编译已通过；它属于 Gate E 的 CI 验证。
 
-- 开头的 `. {` 会让 PowerShell 进入多行续写状态，不会执行尚未闭合的块。
-- 把代码块从第一行到最后一行完整粘贴到同一个 PowerShell 窗口。
-- 粘贴内容已经包含最后的 `}` 时，终端可在识别完整脚本块后执行一次；如果终端没有自动提交，在最后的 `}` 后按一次回车。
-- 不会出现每粘贴一行就立即运行一行的情况，也不会因为最后一行先被执行而漏掉前面的变量。
-- `. { ... }` 是点执行，块内赋值的 `$stamp`、`$integration`、`$backup`、`$file` 和
-  `$mergeMessage` 会保留在当前 PowerShell 会话，供后续代码块使用。
-- 不要删除开头的 `. {` 或最后的 `}`，不要把多个代码块拼成一次粘贴。
-- 每个块内的关键命令都有退出码检查；失败时抛出错误并停止该块，后续提交、合并或推送不会继续。
-- `git merge` 代码块是特例：产生冲突时 Git 返回 1 属于预期结果，块内会确认确实进入了
-  `MERGE_HEAD` 状态后才继续。
+### Gate D：策略与差异
 
-不需要在每行末尾添加反引号 `` ` ``，也不要用分号把整个流程拼成一行。反引号对尾随空格敏感，
-而且不能把多条独立命令变成“整块成功才继续”的事务。若使用 VS Code，建议打开一个
-未保存的 PowerShell 文件暂存整块检查，再复制到终端；不要在文件和仓库路径不明时执行。
+必须证明：
 
-## 1. 先理解哪些内容属于 Fork
+```text
+release.yml 名称仍为 Build self-signed fork release
+sync-public-market.yml 仍监听该名称并保留自有目标与跳过逻辑
+发布标签仍只接受 fork.N
+market 目标仍为 liweidee/Koreplay-market
+证书仍来自 Release 的 signerSha256 或显式自有证书
+supported-ui.json 仍为 mode=none
+客户端默认市场仍为 liweidee 市场
+密钥文件没有进入工作区或暂存区
+```
 
-当前相对官方基线的 Fork 差异文件如下。上游更新这些文件时最容易发生冲突：
+还要比较 `git diff --name-status upstream/main..HEAD`。正常情况下只应出现 2.1 清单；
+若某普通业务文件因人工解决冲突而仍与上游不同，必须把它写入验收记录的 `resolution`，
+否则 Gate D 失败。
 
-| 文件 | Fork 必须保留的内容 |
-| --- | --- |
-| `.github/workflows/release.yml` | 工作流名 `Build self-signed fork release`、只发布 `liweidee/Koreplay`、`release` Environment、四个签名 Secret、PKCS12 临时文件清理、可选工具链缺失时继续、移除官方站点发布 |
-| `.github/workflows/sync-public-market.yml` | 由本仓库发布工作流完成后自动触发、目标 `liweidee/Koreplay-market`、`KOREPLAY_MARKET_TOKEN`、无正式 Release 时跳过、不挂签名 Environment |
-| `.gitignore` | 忽略 `*.jks`、`*.keystore`、`*.p12`、`*.pfx`、`keystore.properties`，并允许 Fork 文档入库 |
-| `README.md` | 自签名仓库提示、自有下载地址与默认市场说明 |
-| `MarketRepository.kt` | 新安装默认连接 `https://liweidee.github.io/Koreplay-market/market/catalog.json` |
-| `AboutDialog.kt` | “关于”指向自有项目和插件市场 |
-| `tools/ci/release-metadata.py` | 自动生成 `vX.Y.Z-fork.N`，拒绝 `build.N` 或被占用的标签 |
-| `tools/ci/sync-public-market.py` | 只同步正式 `fork.N`、自有仓库地址、使用 Release 中的自有签名身份、绑定市场证书、无正式版时安全跳过 |
-| `tools/ci/market-compatibility.py` | 不读取官方 `assetlinks.json`；默认证书只能来自 `KOREPLAY_RELEASE_CERT_SHA256` 或调用者显式传入 |
-| `tools/ci/mobile-release.py` | 发布元数据记录 `signerSha256`；旧基线、市场报告都使用本次自有签名；发布说明标记自签名分支 |
-| `tools/ci/prepare-signing.py` | CI 从四个 Secret 生成 PKCS12 临时文件，保持严格 Base64 和权限清理 |
-| `tools/ci/restore-release-baseline.py` | 支持 `supported-ui.json` 的 `mode=none`，不下载官方证书签名的旧 UI |
-| `tools/plugin-api/supported-ui.json` | 保持 `{"mode":"none"}`；不能恢复官方 `release/version/sha256` 继承策略 |
-| `tools/ci/verify-upgrade.py` | 只验证当前自有签名产物和公开 SDK 契约，不下载官方旧插件 |
-| `tools/package-mobile.ps1` | 本地发布从 `liweidee/Koreplay` 恢复基线，不读取官方 Release |
-| `docs/FORK_RELEASE.md` | 签名、Secret、Pages、构建与发布说明 |
-| `docs/FORK_UPDATE_GUIDE.md` | 本手册 |
+### Gate E：远端验证
 
-核心签名、插件加密、资源 ID、Dart/DEX 兼容和正常业务代码通常应接受上游实现，以便获得
-安全修复和兼容改进。只有上表涉及的 Fork 行为必须重新核对。不要为了让文件与上游完全一致
-而删除这些行为。
+推送后必须完成：
 
-## 2. 一次性配置只读上游
+1. 人工运行 `verify_only=true`，全部 job 成功，工作流不创建正式 Release。
+2. 人工运行 `verify_only=false`、`prerelease=false`，生成新 `vX.Y.Z-fork.N`。
+3. `Sync self-signed plugin market` 自动成功，证书绑定未变化。
+4. Release 安装、启动、UI/插件下载和至少一项官方新功能真机正常。
 
-当前工作区已经配置只读 upstream。以下代码块可重复执行：没有 upstream 时会添加，已经存在时
-只校正 URL，并始终禁用向官方仓库推送：
+### AI 验收记录模板
+
+AI 应在交付中填写，而不是只回复“已完成”：
+
+```yaml
+sync_date: YYYY-MM-DD
+workdir: /absolute/path/to/Koreplay
+previous_main: <sha>
+upstream_before: <sha>
+upstream_after: <sha>
+merge_commit: <sha-or-not-created>
+backup_branch: backup/main-before-sync-<stamp>
+integration_branch: sync/upstream-<stamp>
+upstream_commits: <count>
+conflicts: []
+fork_files_touched_by_upstream: []
+resolution:
+  - file: <path>
+    strategy: manual | ours | theirs-full
+    reason: <reason>
+tests:
+  - name: test-release-metadata
+    exit_code: 0
+    count: <n>
+policy_checks:
+  fork_contract: pass
+  workflow_name: pass
+  fork_tags: pass
+  own_market: pass
+  signer_binding: pass
+  supported_ui_none: pass
+  no_secret_files: pass
+ci:
+  verify_run_url: <url-or-pending>
+  formal_release: <tag-or-pending>
+  market_sync: <run-url-or-pending>
+decision: PASS | BLOCKED
+remaining_actions: []
+```
+
+## 4. 开始前准备
+
+需要 Git、Python 3、`rg`；Windows 推荐 PowerShell 7 的 `pwsh`。macOS 命令使用系统 `zsh`。
+以下 Git 单行命令可在两种终端直接使用；`&&` 表示前一步失败时不执行后一步。PowerShell
+多行块全部以 `. {` 开头，完整粘贴到最后的 `}` 才会提交执行，块内变量会保留到后续命令。
+
+以下所有 Git 命令在 macOS `zsh` 和 Windows PowerShell 7 中写法相同。先进入本机仓库：
+
+```text
+cd /path/to/Koreplay
+```
+
+Windows 当前机器可直接使用：
+
+```powershell
+Set-Location 'C:\Users\tinyd\Desktop\Koreplay'
+```
+
+### 4.1 一次性配置只读 upstream
+
+当前工作区已经配置。换新电脑时执行对应系统代码块即可；原有配置可重复执行。
+
+macOS：
+
+```zsh
+if git remote | grep -qx upstream; then git remote set-url upstream 'https://github.com/ingriddaleusag-dotcom/Koreplay.git'; else git remote add upstream 'https://github.com/ingriddaleusag-dotcom/Koreplay.git'; fi && git remote set-url --push upstream 'no-push://disabled' && git remote -v
+```
+
+Windows PowerShell 7：
 
 ```powershell
 . {
     $ErrorActionPreference = 'Stop'
-    Set-Location 'C:\Users\tinyd\Desktop\Koreplay'
-
     if (git remote | Where-Object { $_ -eq 'upstream' }) {
         git remote set-url upstream 'https://github.com/ingriddaleusag-dotcom/Koreplay.git'
     } else {
         git remote add upstream 'https://github.com/ingriddaleusag-dotcom/Koreplay.git'
     }
-    if ($LASTEXITCODE -ne 0) { throw '配置 upstream fetch URL 失败' }
-
+    if ($LASTEXITCODE -ne 0) { throw '配置 upstream 失败' }
     git remote set-url --push upstream 'no-push://disabled'
     if ($LASTEXITCODE -ne 0) { throw '禁用 upstream push 失败' }
-
     git remote -v
 }
 ```
 
-预期结果：
+正确状态是 `origin` 指向 `liweidee/Koreplay`，`upstream` 的 fetch 指向官方仓库，
+push 为 `no-push://disabled`。
+
+### 4.2 确认干净并更新引用
 
 ```text
-origin    https://github.com/liweidee/Koreplay.git (fetch)
-origin    https://github.com/liweidee/Koreplay.git (push)
-upstream  https://github.com/ingriddaleusag-dotcom/Koreplay.git (fetch)
-upstream  no-push://disabled (push)
+git status --short --branch
+git switch main && git pull --ff-only origin main && git fetch upstream --prune --no-tags
 ```
 
-以后每次同步前拉取上游分支，但不要拉取上游标签到本地标签命名空间：
+第一条命令的输出除分支行外必须为空。若 `pull --ff-only` 失败，停止并检查分叉，禁止强推。
+
+配置 `main` 的合并前备份名和集成分支名：
+
+macOS：
+
+```zsh
+stamp=$(date +%Y%m%d-%H%M) && integration="sync/upstream-$stamp" && backup="backup/main-before-sync-$stamp" && printf '%s\n%s\n' "$backup" "$integration"
+```
+
+Windows PowerShell 7：
 
 ```powershell
 . {
     $ErrorActionPreference = 'Stop'
-    Set-Location 'C:\Users\tinyd\Desktop\Koreplay'
-
-    git fetch origin --prune
-    if ($LASTEXITCODE -ne 0) { throw '拉取 origin 失败' }
-
-    git fetch upstream --prune --no-tags
-    if ($LASTEXITCODE -ne 0) { throw '拉取 upstream 失败' }
-}
-```
-
-## 3. 每次同步的完整操作
-
-### 3.1 确认工作区干净和本地主线最新
-
-```powershell
-. {
-    $ErrorActionPreference = 'Stop'
-    Set-Location 'C:\Users\tinyd\Desktop\Koreplay'
-    git status --short --branch
-    $dirty = @(git status --porcelain)
-    if ($LASTEXITCODE -ne 0) { throw '无法读取 Git 工作区状态' }
-    if ($dirty.Count -ne 0) {
-        $dirty
-        throw '工作区不干净：请先提交或妥善保存修改，再开始同步'
-    }
-}
-```
-
-上面的代码块会在存在已修改、已暂存或未跟踪文件时自动停止。工作区干净后继续。
-
-记录当前版本并更新自有 `main`：
-
-```powershell
-. {
-    $ErrorActionPreference = 'Stop'
-    Set-Location 'C:\Users\tinyd\Desktop\Koreplay'
-
-    git switch main
-    if ($LASTEXITCODE -ne 0) { throw '切换到 main 失败' }
-
-    git pull --ff-only origin main
-    if ($LASTEXITCODE -ne 0) { throw 'main 无法快进；请先检查分叉，禁止强推' }
-
-    git fetch upstream --prune --no-tags
-    if ($LASTEXITCODE -ne 0) { throw '拉取 upstream 失败' }
-}
-```
-
-如果 `pull --ff-only` 失败，说明本地 `main` 与远端分叉。先停下来检查
-`git log --oneline --decorate --graph --all -20`，不要在此时重置或强推。
-
-### 3.2 创建本次集成分支和恢复点
-
-```powershell
-. {
-    $ErrorActionPreference = 'Stop'
-
     $stamp = Get-Date -Format 'yyyyMMdd-HHmm'
     $integration = "sync/upstream-$stamp"
     $backup = "backup/main-before-sync-$stamp"
-
-    git branch $backup main
-    if ($LASTEXITCODE -ne 0) { throw '创建合并前恢复分支失败' }
-
-    git switch -c $integration
-    if ($LASTEXITCODE -ne 0) { throw '创建或切换集成分支失败' }
-
-    git branch --list $integration
-    git branch --list $backup
+    Write-Output $backup
+    Write-Output $integration
 }
 ```
 
-`$backup` 是本次合并前的本地恢复点。不要删除它，直到新版本正式发布并验证稳定。
-
-### 3.3 预览上游到底更新了什么
-
-```powershell
-. {
-    git log --oneline --decorate main..upstream/main
-    git diff --stat main...upstream/main
-    git diff --name-status main...upstream/main
-    git rev-parse --short upstream/main
-}
-```
-
-如果第一条日志没有输出，说明当前 `main` 已包含上游最新代码，直接删除临时分支即可：
-
-```powershell
-. {
-    $ErrorActionPreference = 'Stop'
-    git switch main
-    if ($LASTEXITCODE -ne 0) { throw '切回 main 失败' }
-    git branch -d $integration
-    if ($LASTEXITCODE -ne 0) { throw '删除未使用的集成分支失败' }
-}
-```
-
-有输出时继续。先阅读官方提交标题和文件名，尤其留意签名、插件保护、发布工作流、
-插件 API、资源合同和数据库格式变化。
-
-### 3.4 开始合并，但先不自动提交
-
-```powershell
-. {
-    $ErrorActionPreference = 'Stop'
-    # git merge 冲突时正常返回 1，以下逻辑单独确认 MERGE_HEAD。
-    $PSNativeCommandUseErrorActionPreference = $false
-
-    $upstreamShort = (git rev-parse --short upstream/main).Trim()
-    if ($LASTEXITCODE -ne 0 -or -not $upstreamShort) { throw '无法读取 upstream/main' }
-
-    $mergeMessage = "chore: sync upstream/main $upstreamShort"
-    git merge --no-ff --no-commit upstream/main
-    $mergeExit = $LASTEXITCODE
-
-    git rev-parse -q --verify MERGE_HEAD | Out-Null
-    $hasMergeHead = $LASTEXITCODE -eq 0
-    if ($mergeExit -notin 0, 1 -or -not $hasMergeHead) {
-        throw "合并没有进入预期状态（exit=$mergeExit, MERGE_HEAD=$hasMergeHead）"
-    }
-    Write-Output '合并已进入待解决/待提交状态；尚未创建提交。'
-}
-```
-
-出现冲突时 Git 返回非零是正常现象，不代表合并损坏。先查看状态：
-
-```powershell
-. {
-    git status --short --branch
-    git diff --name-only --diff-filter=U
-}
-```
-
-没有冲突文件时，合并内容已暂存但尚未提交，继续执行第 4 节的验证，再提交。
-
-## 4. 冲突处理
-
-### 4.1 先理解 `ours` 和 `theirs`
-
-当前正在把 `upstream/main` 合入集成分支，因此：
-
-- `ours`／stage 2：`main` 上的自签名 Fork。
-- `theirs`／stage 3：`upstream/main` 官方新版。
-- base／stage 1：两者最近共同祖先。
-
-查看某个冲突文件的三份内容：
-
-```powershell
-. {
-    $file = '.github/workflows/release.yml'
-    git diff --cc -- $file
-    git show ":1:$file"
-    git show ":2:$file"
-    git show ":3:$file"
-}
-```
-
-查看合并前 Fork 中该文件的版本：
-
-```powershell
-. {
-    git show "${backup}:$file"
-}
-```
-
-不要执行 `git checkout --ours .`、`git checkout --theirs .` 或复制整个目录来覆盖冲突。
-那会一次性丢掉一批上游修复或 Fork 行为。
-
-### 4.2 没有 Fork 定制的普通业务文件
-
-如果冲突文件不在第 1 节清单中，通常是上游改了业务代码，而本地仅因历史合并出现冲突。
-确认没有自己的有效修改后，可以接受上游版本：
-
-```powershell
-. {
-    $ErrorActionPreference = 'Stop'
-    git restore --source=upstream/main --worktree -- $file
-    if ($LASTEXITCODE -ne 0) { throw "无法从上游恢复 $file" }
-    git add -- $file
-    if ($LASTEXITCODE -ne 0) { throw "无法暂存 $file" }
-}
-```
-
-如果 Fork 也曾修改该业务文件，必须手工合并，不能直接采用上游覆盖自己的功能。
-
-### 4.3 Fork 专属的小文件
-
-`supported-ui.json` 应保持：
-
-```json
-{
-  "mode": "none",
-  "reason": "Self-signed releases do not inherit UI packages signed by the upstream certificate."
-}
-```
-
-若上游试图恢复官方 release 和 sha256 字段，使用合并前 Fork 版本并重新验证：
-
-```powershell
-. {
-    $ErrorActionPreference = 'Stop'
-    $file = 'tools/plugin-api/supported-ui.json'
-    git restore "--source=$backup" --worktree -- $file
-    if ($LASTEXITCODE -ne 0) { throw "无法从 $backup 恢复 $file" }
-    git add -- $file
-    if ($LASTEXITCODE -ne 0) { throw "无法暂存 $file" }
-}
-```
-
-同样适合保留自己版本的还有纯新增文档和仅由 Fork 维护的说明。每次保留前仍要确认上游没有
-加入需要同步到文档的流程变化。
-
-### 4.4 发布工作流冲突
-
-`.github/workflows/release.yml` 是上游更新最频繁的文件之一，不要整体选边。推荐先以官方
-新版为基础，再对照备份恢复 Fork 行为：
-
-```powershell
-. {
-    $ErrorActionPreference = 'Stop'
-    $file = '.github/workflows/release.yml'
-    git restore --source=upstream/main --worktree -- $file
-    if ($LASTEXITCODE -ne 0) { throw "无法取得上游版本的 $file" }
-}
-```
-
-然后从备份和上游分别查看内容，在编辑器中逐项重新加入 Fork 行为：
-
-```powershell
-. {
-    git show "upstream/main:$file"
-    git show "${backup}:$file"
-}
-```
-
-解决 `release.yml` 后必须逐项确认：
-
-1. 文件顶部名称仍是 `Build self-signed fork release`。  
-   市场工作流通过这个精确名称监听 `workflow_run`，改名会让自动同步失效。
-2. 仍为手动 `workflow_dispatch`，不要恢复官方自动发布或官方站点部署任务。
-3. `prepare` 仍拒绝从 `liweidee/Koreplay` 以外的仓库运行。
-4. `build` 仍使用 `environment: release` 和四个 `ANDROID_*` Secret。
-5. 工具链缺失时仍继续未混淆构建；只有 `KOREPLAY_REQUIRE_OLLVM=1` 才失败。
-6. 签名临时文件仍为 PKCS12，并在 `always()` 清理。
-7. 发布标题和说明仍标记自签名分支。
-8. 默认仍构建 `arm64-v8a,armeabi-v7a`，不要误改成单一 ABI。
-
-上游若新增正常构建、签名、兼容性检查步骤，应接受这些步骤；只恢复上表列出的 Fork 差异。
-
-### 4.5 市场同步工作流冲突
-
-对 `.github/workflows/sync-public-market.yml` 逐项确认：
-
-1. 保留 `workflow_run`，其 `workflows` 必须与当前发布工作流名称完全一致。
-2. 保留 `workflow_dispatch` 手动补同步入口。
-3. 自动触发任务只在源发布工作流成功时运行；仅验证且没有正式 Release 时由脚本安全跳过。
-4. 目标仍是 `liweidee/Koreplay-market` 和仓库级 Secret `KOREPLAY_MARKET_TOKEN`。
-5. 同步任务不要添加 `environment: release`，避免把签名 Environment 暴露给市场写入任务。
-6. 自动触发时仍传入 `--skip-if-no-release`。
-7. 不恢复 SSH 部署密钥、官方站点目标或官方写入令牌。
-
-### 4.6 发布脚本冲突
-
-逐文件检查以下不变量：
-
-- `release-metadata.py`：自动标签必须是 `vX.Y.Z-fork.N`，不是 `build.N`。
-- `sync-public-market.py`：只选择正式、非预发布的 `fork.N`；目标仓库归 `liweidee`；
-  从 `release.json.signerSha256` 取得该次签名身份；市场已有证书时必须一致；
-  自动触发无正式 Release 时正常退出。
-- `mobile-release.py`：`release.json` 必须包含本次 `signerSha256`；旧 APK、旧插件和市场
-  兼容报告只能按这个自签名身份验证。
-- `market-compatibility.py`：不得重新从官方 `assetlinks.json` 取证书。
-- `restore-release-baseline.py`：保留 `mode=none` 的提前返回，不能重新请求官方旧 UI。
-- `verify-upgrade.py`：不恢复下载官方签名历史插件的逻辑；保留公开 SDK 合同检查。
-- `prepare-signing.py`：不得打印 Base64、密码或 keystore 内容，不得放宽 Secret 名称。
-- `package-mobile.ps1`：恢复、下载和迁移对象都必须是 `liweidee/Koreplay`。
-
-如果上游更新了发布架构并使旧 Fork 适配不再适用，先停止合并，阅读官方新逻辑和测试，
-再设计迁移。不要用删除测试或关闭校验的方式让构建通过。
-
-### 4.7 客户端和市场冲突
-
-`MarketRepository.kt` 必须继续保留默认地址：
+创建两个分支并预览上游：
 
 ```text
-https://liweidee.github.io/Koreplay-market/market/catalog.json
+git branch "$backup" main && git switch -c "$integration"
+git log --oneline --decorate main..upstream/main
+git diff --stat main...upstream/main
+git diff --name-status main...upstream/main
 ```
 
-同时保留“用户明确保存空值后可以禁用市场”的行为。新安装没有配置时才使用默认值。
+若第一行 Git 日志为空，表示已包含上游最新代码；切回 `main` 后删除空的集成分支即可，
+不要继续制造空合并。
 
-`AboutDialog.kt` 的项目与市场链接应指向 `liweidee` 仓库，不应恢复到官方下载页。
+## 5. 合并与冲突处理
 
-`Koreplay-market` 是独立仓库，上游代码合并通常不应修改它。只有签名策略、市场字段或
-发布协议发生变化时，才另外提交市场仓库修改。
+### 5.1 开始不提交的合并
 
-### 4.8 解决冲突后的统一检查
-
-每次手工解决一个文件后执行：
-
-```powershell
-. {
-    $ErrorActionPreference = 'Stop'
-    git add -- $file
-    if ($LASTEXITCODE -ne 0) { throw "无法暂存已解决的 $file" }
-    git diff --name-only --diff-filter=U
-    if ($LASTEXITCODE -ne 0) { throw '无法检查未合并文件' }
-}
+```text
+git merge --no-ff --no-commit upstream/main
 ```
 
-重复到未合并文件列表为空。然后搜索冲突标记：
+无冲突时退出码为 0，有冲突时通常为 1；两者都可能已经正确进入 `MERGE_HEAD` 状态。
+立即检查：
+
+```text
+git status --short --branch
+git diff --name-only --diff-filter=U
+```
+
+### 5.2 查看冲突来源
+
+以下以发布工作流为例；其他文件替换路径即可。此命令在合并冲突状态下使用：
+
+```text
+git diff --cc -- .github/workflows/release.yml
+git show ':1:.github/workflows/release.yml'
+git show ':2:.github/workflows/release.yml'
+git show ':3:.github/workflows/release.yml'
+git show "${backup}:.github/workflows/release.yml"
+```
+
+含义：
+
+- stage 1：共同祖先。
+- stage 2 / `ours`：合并前的自签名 Fork。
+- stage 3 / `theirs`：`upstream/main` 官方新版。
+- 备份分支：本次合并前完整的 Fork 版本。
+
+不要批量执行 `--ours .` 或 `--theirs .`。
+
+### 5.3 选择处理策略
+
+| 情况 | 策略 | 命令示例 |
+| --- | --- | --- |
+| 普通业务文件且没有 Fork 定制 | 接受上游 | `git restore --source=upstream/main --worktree -- core/src/main/java/...` |
+| P0 文件或曾修改的业务文件 | 人工合并 | 以官方新版为基础，对照备份恢复 Fork 行为，再运行测试 |
+| 纯 Fork 策略文件，如 `supported-ui.json` | 保留备份 | `git restore "--source=$backup" --worktree -- tools/plugin-api/supported-ui.json` |
+
+手工解决后逐文件暂存：
+
+```text
+git add -- .github/workflows/release.yml
+```
+
+P0 文件处理要点：
+
+- `release.yml`：从上游新版开始能吸收正常构建改进，但必须恢复 2.1 表中全部自签名行为。
+  工作流名称若改，必须同步修改市场工作流的 `workflow_run.workflows`。
+- `sync-public-market.yml`：不增加 `environment: release`，不放宽令牌，不恢复官方目标。
+- `release-metadata.py`、`sync-public-market.py`：保留 `fork.N`、自有仓库、证书来源和
+  首次绑定策略；上游新增验证可以接受，但必须补测试。
+- `prepare-signing.py`：只守住 Fork 的 `koreplay-release.p12`；Secret 清单、Base64 和
+  权限位等官方逻辑由上游测试自行维护。
+- `restore-release-baseline.py` / `supported-ui.json`：不得恢复下载官方旧 UI 的路径。
+- `mobile-release.py` / `market-compatibility.py` / `verify-upgrade.py`：不得重新使用
+  官方 `assetlinks.json` 证书或官方历史插件作为自有兼容基线。
+
+## 6. 合并后验证
+
+### 6.1 冲突与补丁格式
+
+```text
+git diff --name-only --diff-filter=U
+git diff --cached --check
+git diff --cached --stat
+```
+
+第一条必须为空。再检查源码和配置没有冲突标记：
+
+macOS：
+
+```zsh
+if rg -n '^(<<<<<<< |=======$|>>>>>>> )' .github tools app-mobile README.md; then echo 'conflict markers found'; false; else echo 'no conflict markers'; fi
+```
+
+Windows PowerShell 7：
 
 ```powershell
 . {
     rg -n '^(<<<<<<< |=======$|>>>>>>> )' .github tools app-mobile README.md
-    if ($LASTEXITCODE -eq 0) { throw '仍存在未解决的冲突标记' }
-    if ($LASTEXITCODE -ne 1) { throw "rg 检查异常，exit=$LASTEXITCODE" }
-    Write-Output '未发现冲突标记。'
+    if ($LASTEXITCODE -eq 0) { throw '发现冲突标记' }
+    if ($LASTEXITCODE -ne 1) { throw "rg 异常，exit=$LASTEXITCODE" }
+    Write-Output '未发现冲突标记'
 }
 ```
 
-预期没有输出。再检查空白错误和暂存内容：
+### 6.2 发布与签名回归
 
-```powershell
-. {
-    $ErrorActionPreference = 'Stop'
-    git diff --check
-    if ($LASTEXITCODE -ne 0) { throw '工作区存在空白/补丁格式错误' }
-    git diff --cached --check
-    if ($LASTEXITCODE -ne 0) { throw '暂存区存在空白/补丁格式错误' }
-    git diff --cached --stat
-    if ($LASTEXITCODE -ne 0) { throw '无法读取暂存区差异' }
-}
+先确保 Python 有 CI 固定依赖：
+
+```text
+python3 -m pip install 'cryptography==48.0.0'
 ```
 
-## 5. 合并后验证
+Windows 如 `python3` 不存在，将本条及下方命令的 `python3` 换成 `python`。
 
-先运行与 Fork 改造直接相关的回归测试：
+macOS：
+
+```zsh
+run_fork_tests() {
+    setopt localoptions ERR_EXIT
+    local test
+    for test in tools/ci/test-release-metadata.py tools/ci/test-release-baseline.py tools/ci/test-sync-public-market.py tools/ci/test-mobile-release.py tools/ci/test-protection.py tools/ci/test-plugin-inputs.py tools/ci/test-plugin-reuse.py; do
+        python3 "$test"
+    done
+}
+run_fork_tests
+```
+
+Windows PowerShell 7：
 
 ```powershell
 . {
@@ -467,262 +428,82 @@ https://liweidee.github.io/Koreplay-market/market/catalog.json
         'tools/ci/test-plugin-reuse.py'
     )
     foreach ($test in $tests) {
-        Write-Host "Running $test"
         python $test
-        if ($LASTEXITCODE -ne 0) { throw "测试失败：$test（exit=$LASTEXITCODE）" }
+        if ($LASTEXITCODE -ne 0) { throw "测试失败：$test" }
     }
 }
 ```
 
-测试若提示缺少 `cryptography`，按 CI 固定版本安装后重跑：
+### 6.3 关键策略断言
 
-```powershell
-. {
-    python -m pip install 'cryptography==48.0.0'
-    if ($LASTEXITCODE -ne 0) { throw '安装 cryptography 失败' }
-}
+```text
+rg -n 'name: Build self-signed fork release' .github/workflows/release.yml
+rg -n 'workflow_run:|KOREPLAY_MARKET_TOKEN|--skip-if-no-release' .github/workflows/sync-public-market.yml
+rg -n '"mode": "none"' tools/plugin-api/supported-ui.json
+rg -n 'liweidee/Koreplay-market/market/catalog.json' app-mobile
+rg -n 'v.*fork' tools/ci/release-metadata.py tools/ci/sync-public-market.py
+git diff --name-status upstream/main..HEAD
 ```
 
-检查关键策略仍然存在：
+最后一条通常只应列出预期的 Fork 文件。若含人工保留差异的普通业务文件，必须已在 AI
+验收记录中逐项说明；任何 P0 文件缺失或出现未解释差异，停止提交。
 
-```powershell
-. {
-    $ErrorActionPreference = 'Stop'
-    $checks = @(
-        @('name: Build self-signed fork release', '.github/workflows/release.yml'),
-        @('workflow_run:|KOREPLAY_MARKET_TOKEN|--skip-if-no-release', '.github/workflows/sync-public-market.yml'),
-        @('"mode": "none"', 'tools/plugin-api/supported-ui.json'),
-        @('liweidee/Koreplay-market/market/catalog.json', 'app-mobile/src/main/java/com/github/tvbox/osc/mobile/plugins/market/MarketRepository.kt')
-    )
-    foreach ($check in $checks) {
-        $pattern = $check[0]
-        $path = $check[1]
-        rg -n -- $pattern $path
-        if ($LASTEXITCODE -ne 0) { throw "关键 Fork 策略缺失：$path / $pattern" }
-    }
-}
+## 7. 提交并进入 CI 门禁
+
+确认验证通过后提交合并：
+
+```text
+git commit -m "chore: sync upstream/main"
 ```
 
-本机没有 Android SDK 时，不必为合并强行在 Windows 上跑 APK 构建；完整原生编译由
-GitHub Actions 验证。但上面的发布策略测试必须在本机或等价环境中通过。
+可选先备份集成分支：
 
-全部通过后提交这次合并且不要使用 amend 改掉已有 Fork 提交：
-
-```powershell
-. {
-    $ErrorActionPreference = 'Stop'
-    if (-not $mergeMessage) { throw '缺少 $mergeMessage；请先执行 3.4 的合并代码块' }
-    git commit -m $mergeMessage
-    if ($LASTEXITCODE -ne 0) { throw '提交上游合并失败' }
-}
+```text
+git push -u origin "$integration"
 ```
 
-确认提交图中同时保留 Fork 历史和上游新提交：
+集成分支不是 `main`，不会触发发布。确认无误后快进 `main` 并推送：
 
-```powershell
-. {
-    git log --oneline --decorate --graph -12
-    git status --short --branch
-}
+```text
+git switch main && git pull --ff-only origin main && git merge --ff-only "$integration" && git push origin main
 ```
 
-可先把集成分支推送到 origin 作为远端备份：
+随后只在 GitHub Actions 页面人工操作：
 
-```powershell
-. {
-    $ErrorActionPreference = 'Stop'
-    if (-not $integration) { throw '缺少 $integration；请先执行 3.2 的代码块' }
-    git push -u origin $integration
-    if ($LASTEXITCODE -ne 0) { throw '推送集成分支失败' }
-}
+| 阶段 | 工作流 | 关键输入 | 通过标准 |
+| --- | --- | --- | --- |
+| 只验证 | `Build self-signed fork release` | `verify_only=true`、`prerelease=false`、`expected_host_version=2.0.0`、双 ABI | 全部 job 成功，不产生正式 Release |
+| 正式发布 | 同一工作流 | `verify_only=false`、`prerelease=false`、标签留空 | 产生新的 `v2.0.0-fork.2`（或当前上游版本对应 `fork.N`） |
+| 市场同步 | `Sync self-signed plugin market` | 自动触发；失败时可手动指定标签 | 市场提交更新，证书绑定不变 |
+
+当前应用 `versionName=2.0.0`。以后同步后先检查：
+
+```text
+rg -n "versionName '" app-mobile/build.gradle
 ```
 
-该分支名不符合发布工作流的 `main` 限制，推送它不会触发正式发布。
-
-## 6. 合入 `main` 并用 Actions 验证
-
-本地测试通过后，将集成分支快进到 `main`：
-
-```powershell
-. {
-    $ErrorActionPreference = 'Stop'
-    if (-not $integration) { throw '缺少 $integration；请先执行 3.2 的代码块' }
-
-    git switch main
-    if ($LASTEXITCODE -ne 0) { throw '切换 main 失败' }
-
-    git pull --ff-only origin main
-    if ($LASTEXITCODE -ne 0) { throw 'origin/main 已变化，停止快进' }
-
-    git merge --ff-only $integration
-    if ($LASTEXITCODE -ne 0) { throw '集成分支无法快进到 main，停止推送' }
-
-    git push origin main
-    if ($LASTEXITCODE -ne 0) { throw '推送 main 失败；不要强推，先检查远端' }
-}
-```
-
-如果最后一步提示远端已有新提交，立即停止。回到集成分支把最新 `main` 合进来、重新测试，
-不要 `git push --force`。
-
-推送后打开：
-
-`https://github.com/liweidee/Koreplay/actions/workflows/release.yml`
-
-先点击 **Run workflow** 做只验证构建：
-
-| 输入 | 值 |
-| --- | --- |
-| Branch | `main` |
-| `tag` | 留空 |
-| `prerelease` | 不勾选 |
-| `verify_only` | 勾选 |
-| `preview_certificate` | 留空 |
-| `expected_host_version` | 当前 `app-mobile/build.gradle` 的 `versionName` |
-| `guard_abis` | `arm64-v8a,armeabi-v7a` |
-
-注意：当前 `VersionName` 是 `2.0.0`；每次同步上游后查看：
-
-```powershell
-. {
-    rg -n "versionName '" app-mobile/build.gradle
-    if ($LASTEXITCODE -ne 0) { throw '未找到 versionName' }
-}
-```
-
-验证构建必须成功。它不会创建正式 Release；若当前还没有任何正式 `fork.N`，自动市场同步
-会正常跳过。若已有旧正式版，自动同步可能重新检查最新正式版，这是无害的。
-
-## 7. 正式发布与市场同步
-
-验证成功后再次运行同一工作流：
-
-| 输入 | 值 |
-| --- | --- |
-| `tag` | 留空，自动生成当前应用版本的 `vX.Y.Z-fork.N` |
-| `prerelease` | 不勾选 |
-| `verify_only` | 不勾选 |
-| `preview_certificate` | 留空 |
-| `expected_host_version` | 当前应用 `versionName` |
-| `guard_abis` | `arm64-v8a,armeabi-v7a` |
-
-成功标准：
-
-1. `prepare`、SDK 检查和 `build` 全部成功。
-2. 创建正式 Release，而不是草稿或预发布。
-3. 标签是新的 `vX.Y.Z-fork.N`，没有覆盖旧标签。
-4. APK 和所有此次变化插件都由同一 `release` 证书签名。
-5. `Sync self-signed plugin market` 由 `workflow_run` 自动启动并成功。
-6. 市场目录保留旧归档并增加本次变化，`releaseCertificateSha256` 未变化。
-7. 从 Release 安装 APK，并从默认自有市场下载已安装插件/界面，确认运行正常。
-
-检查 Actions 列表：
-
-- `Build self-signed fork release`
-- `Sync self-signed plugin market`
-
-不要只看到 APK 上传就结束；还必须确认市场自动同步成功，否则默认市场可能仍指向旧组件。
+不要手动指定与当前版本不匹配的 tag。
 
 ## 8. 失败与回滚
 
-### 合并只在集成分支，尚未合入或推送 `main`
+- 仅在集成分支失败：`main` 未动，切回 `main` 并保留备份分支，修复后重新创建集成。
+- `main` 已推送但尚未正式发布：优先新增修复提交；必须整体撤销时使用
+  `git revert --no-edit -m 1 <merge-commit>`，解决冲突并验证后正常推送。
+- 已创建正式 Release：标签、资产、市场归档和证书均为不可变。修复后发布下一个
+  `fork.N+1`，不得删除重建同标签，不得换 keystore。
+- 市场同步失败：正式 Release 保留；修复 `KOREPLAY_MARKET_TOKEN`、权限或临时网络问题后
+  重新手动运行同步，不要删除已发布 Release。
 
-`main` 没动，不需要回滚：
-
-```powershell
-. {
-    $ErrorActionPreference = 'Stop'
-    if (-not $integration) { throw '缺少 $integration；请先执行 3.2 的代码块' }
-    git switch main
-    if ($LASTEXITCODE -ne 0) { throw '切换 main 失败' }
-    git branch -D $integration
-    if ($LASTEXITCODE -ne 0) { throw '删除本地集成分支失败' }
-}
-```
-
-保留 `$backup` 和上游引用，修复后再重新创建集成分支。
-
-### 已推送 `main`，但验证构建失败且尚未正式发布
-
-优先在 `main` 上做修复提交并再次运行 `verify_only`。若必须撤销整个上游同步，merge commit
-的第一父提交是原 Fork，第二父提交是上游：
-
-```powershell
-. {
-    $ErrorActionPreference = 'Stop'
-    # 若当前 HEAD 就是待撤销的上游合并提交，先记录其哈希。
-    $mergeCommit = (git rev-parse HEAD).Trim()
-    if ($LASTEXITCODE -ne 0 -or -not $mergeCommit) { throw '无法读取合并提交' }
-
-    git switch main
-    if ($LASTEXITCODE -ne 0) { throw '切换 main 失败' }
-
-    git pull --ff-only origin main
-    if ($LASTEXITCODE -ne 0) { throw '更新 main 失败' }
-
-    git revert --no-edit -m 1 $mergeCommit
-    if ($LASTEXITCODE -ne 0) {
-        throw 'revert 失败或产生冲突；解决并 git add 后执行 git revert --continue，完成前不要推送'
-    }
-
-    git push origin main
-    if ($LASTEXITCODE -ne 0) { throw '推送回滚提交失败；不要强推' }
-}
-```
-
-不要使用 `git reset --hard` 后强推公共 `main`。
-
-### 已创建正式 Release
-
-已发布版本、标签和市场归档视为不可变：
-
-- 不移动或删除标签。
-- 不用相同标签重新上传不同 APK。
-- 不删除旧市场条目。
-- 不更换或重建发布 keystore。
-- 不修改市场已绑定的证书指纹。
-
-发现问题时提交修复，运行新的 `verify_only`，然后发布下一个 `vX.Y.Z-fork.N+1`。
-
-## 9. 发布后清理
-
-确认新版本安装、插件下载和市场目录都正常后，可删除本地临时分支，但保留至少最近一次
-恢复点和 Git 历史：
-
-```powershell
-. {
-    $ErrorActionPreference = 'Stop'
-    if (-not $integration) { throw '缺少 $integration；请先执行 3.2 的代码块' }
-    git branch -d $integration
-    if ($LASTEXITCODE -ne 0) { throw '删除本地集成分支失败' }
-}
-```
-
-不要删除：
-
-- `origin/main`
-- 已发布的 `v*-fork.*` 标签
-- 本地恢复分支（至少保留到稳定版本验证完成）
-- 仓库外 `C:\Users\tinyd\Secure\KoreplaySigning` 中的原始密钥与备份
-
-## 10. 每次只需记住的顺序
+## 9. 最终速查顺序
 
 ```text
-干净工作区
-  → 更新自有 main
-  → fetch upstream --no-tags
-  → 备份分支 + 集成分支
-  → 预览上游变化
-  → merge --no-commit
-  → 逐文件解决冲突
-  → 运行 Fork 发布/市场/签名测试
-  → 提交合并
-  → 快进 main 并推送
-  → Actions verify_only=true
-  → 成功后正式发布新的 fork.N
-  → 确认自动市场同步
-  → 真机安装和插件下载验证
+Gate A 工作区干净、备份、集成分支、预览官方差异
+  → Gate B 不提交合并、逐文件解决、无冲突标记
+  → Gate C 七组工程测试
+  → Gate D Fork 策略断言与差异清单
+  → 提交并推送集成分支 / 快进 main
+  → Gate E Actions verify_only
+  → 人工正式发布 fork.N
+  → 自动市场同步与真机验收
+  → AI 填写验收记录
 ```
-
-最关键的防覆盖原则是：上游代码可以更新，但 `liweidee` 的签名身份、发布目标、市场目标、
-证书绑定和 `fork.N` 标签命名空间不能被上游内容替换。
