@@ -2,6 +2,7 @@
 
 本仓库只发布 `liweidee/Koreplay` 自签名版本。官方代码更新仍从
 `ingriddaleusag-dotcom/Koreplay` 合并，签名、发布和插件市场都属于本仓库自己的渠道。
+合入上游与解决冲突的完整步骤见[自签名 Fork 同步上游操作手册](FORK_UPDATE_GUIDE.md)。
 
 ## 固定边界
 

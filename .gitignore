@@ -108,6 +108,7 @@ docs/
 /docs/*
 !/docs/移动端Node项目管理器.md
 !/docs/FORK_RELEASE.md
+!/docs/FORK_UPDATE_GUIDE.md
 !tools/nodeprojects-sdk/README.md
 .temp/
 output-metadata.json

@@ -9,7 +9,8 @@
 > [本仓库 Releases](https://github.com/liweidee/Koreplay/releases) 获取 APK 与插件，
 > 并使用[自签名插件市场](https://liweidee.github.io/Koreplay-market/market/catalog.json)。
 > 自签名版与官方版使用不同证书，不能互相覆盖升级；完整发布与密钥说明见
-> [自签名构建与发布](docs/FORK_RELEASE.md)。
+> [自签名构建与发布](docs/FORK_RELEASE.md)及
+> [同步官方上游操作手册](docs/FORK_UPDATE_GUIDE.md)。
 
 <p align="center">
   <strong>为 Android 手机和平板设计的媒体播放器，兼容 TVBox 配置。</strong><br>
