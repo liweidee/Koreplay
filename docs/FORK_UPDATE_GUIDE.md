@@ -15,6 +15,41 @@
 以下命令均面向 Windows PowerShell。请在同一 PowerShell 窗口中执行，并确保
 `git`、`python` 和 GitHub CLI 已登录对应账号。
 
+## 0. PowerShell 多行命令的安全粘贴规则
+
+推荐使用 PowerShell 7 的 `pwsh`，先确认版本：
+
+```powershell
+$PSVersionTable.PSVersion
+```
+
+本手册中每个需要连续执行的多行 `powershell` 代码块都写成点执行脚本块：
+
+```powershell
+. {
+    # 多条命令放在脚本块内部
+    Write-Output '第一行不会单独执行'
+    Write-Output '只有接受整个脚本块后才开始'
+}
+```
+
+这样做的原因：
+
+- 开头的 `. {` 会让 PowerShell 进入多行续写状态，不会执行尚未闭合的块。
+- 把代码块从第一行到最后一行完整粘贴到同一个 PowerShell 窗口。
+- 粘贴内容已经包含最后的 `}` 时，终端可在识别完整脚本块后执行一次；如果终端没有自动提交，在最后的 `}` 后按一次回车。
+- 不会出现每粘贴一行就立即运行一行的情况，也不会因为最后一行先被执行而漏掉前面的变量。
+- `. { ... }` 是点执行，块内赋值的 `$stamp`、`$integration`、`$backup`、`$file` 和
+  `$mergeMessage` 会保留在当前 PowerShell 会话，供后续代码块使用。
+- 不要删除开头的 `. {` 或最后的 `}`，不要把多个代码块拼成一次粘贴。
+- 每个块内的关键命令都有退出码检查；失败时抛出错误并停止该块，后续提交、合并或推送不会继续。
+- `git merge` 代码块是特例：产生冲突时 Git 返回 1 属于预期结果，块内会确认确实进入了
+  `MERGE_HEAD` 状态后才继续。
+
+不需要在每行末尾添加反引号 `` ` ``，也不要用分号把整个流程拼成一行。反引号对尾随空格敏感，
+而且不能把多条独立命令变成“整块成功才继续”的事务。若使用 VS Code，建议打开一个
+未保存的 PowerShell 文件暂存整块检查，再复制到终端；不要在文件和仓库路径不明时执行。
+
 ## 1. 先理解哪些内容属于 Fork
 
 当前相对官方基线的 Fork 差异文件如下。上游更新这些文件时最容易发生冲突：
@@ -45,19 +80,26 @@
 
 ## 2. 一次性配置只读上游
 
-当前本地仓库只有 `origin`。首次执行以下命令添加上游，并把 upstream 的推送 URL 禁用：
+当前工作区已经配置只读 upstream。以下代码块可重复执行：没有 upstream 时会添加，已经存在时
+只校正 URL，并始终禁用向官方仓库推送：
 
 ```powershell
-Set-Location 'C:\Users\tinyd\Desktop\Koreplay'
+. {
+    $ErrorActionPreference = 'Stop'
+    Set-Location 'C:\Users\tinyd\Desktop\Koreplay'
 
-if (git remote | Where-Object { $_ -eq 'upstream' }) {
-    git remote set-url upstream 'https://github.com/ingriddaleusag-dotcom/Koreplay.git'
-} else {
-    git remote add upstream 'https://github.com/ingriddaleusag-dotcom/Koreplay.git'
+    if (git remote | Where-Object { $_ -eq 'upstream' }) {
+        git remote set-url upstream 'https://github.com/ingriddaleusag-dotcom/Koreplay.git'
+    } else {
+        git remote add upstream 'https://github.com/ingriddaleusag-dotcom/Koreplay.git'
+    }
+    if ($LASTEXITCODE -ne 0) { throw '配置 upstream fetch URL 失败' }
+
+    git remote set-url --push upstream 'no-push://disabled'
+    if ($LASTEXITCODE -ne 0) { throw '禁用 upstream push 失败' }
+
+    git remote -v
 }
-
-git remote set-url --push upstream 'no-push://disabled'
-git remote -v
 ```
 
 预期结果：
@@ -72,8 +114,16 @@ upstream  no-push://disabled (push)
 以后每次同步前拉取上游分支，但不要拉取上游标签到本地标签命名空间：
 
 ```powershell
-git fetch origin --prune
-git fetch upstream --prune --no-tags
+. {
+    $ErrorActionPreference = 'Stop'
+    Set-Location 'C:\Users\tinyd\Desktop\Koreplay'
+
+    git fetch origin --prune
+    if ($LASTEXITCODE -ne 0) { throw '拉取 origin 失败' }
+
+    git fetch upstream --prune --no-tags
+    if ($LASTEXITCODE -ne 0) { throw '拉取 upstream 失败' }
+}
 ```
 
 ## 3. 每次同步的完整操作
@@ -81,18 +131,37 @@ git fetch upstream --prune --no-tags
 ### 3.1 确认工作区干净和本地主线最新
 
 ```powershell
-Set-Location 'C:\Users\tinyd\Desktop\Koreplay'
-git status --short --branch
+. {
+    $ErrorActionPreference = 'Stop'
+    Set-Location 'C:\Users\tinyd\Desktop\Koreplay'
+    git status --short --branch
+    $dirty = @(git status --porcelain)
+    if ($LASTEXITCODE -ne 0) { throw '无法读取 Git 工作区状态' }
+    if ($dirty.Count -ne 0) {
+        $dirty
+        throw '工作区不干净：请先提交或妥善保存修改，再开始同步'
+    }
+}
 ```
 
-`git status --short` 必须没有输出。若有未提交修改，先单独提交或妥善保存，不要继续合并。
+上面的代码块会在存在已修改、已暂存或未跟踪文件时自动停止。工作区干净后继续。
 
 记录当前版本并更新自有 `main`：
 
 ```powershell
-git switch main
-git pull --ff-only origin main
-git fetch upstream --prune --no-tags
+. {
+    $ErrorActionPreference = 'Stop'
+    Set-Location 'C:\Users\tinyd\Desktop\Koreplay'
+
+    git switch main
+    if ($LASTEXITCODE -ne 0) { throw '切换到 main 失败' }
+
+    git pull --ff-only origin main
+    if ($LASTEXITCODE -ne 0) { throw 'main 无法快进；请先检查分叉，禁止强推' }
+
+    git fetch upstream --prune --no-tags
+    if ($LASTEXITCODE -ne 0) { throw '拉取 upstream 失败' }
+}
 ```
 
 如果 `pull --ff-only` 失败，说明本地 `main` 与远端分叉。先停下来检查
@@ -101,15 +170,22 @@ git fetch upstream --prune --no-tags
 ### 3.2 创建本次集成分支和恢复点
 
 ```powershell
-$stamp = Get-Date -Format 'yyyyMMdd-HHmm'
-$integration = "sync/upstream-$stamp"
-$backup = "backup/main-before-sync-$stamp"
+. {
+    $ErrorActionPreference = 'Stop'
 
-git branch $backup main
-git switch -c $integration
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmm'
+    $integration = "sync/upstream-$stamp"
+    $backup = "backup/main-before-sync-$stamp"
 
-git branch --list $integration
-git branch --list $backup
+    git branch $backup main
+    if ($LASTEXITCODE -ne 0) { throw '创建合并前恢复分支失败' }
+
+    git switch -c $integration
+    if ($LASTEXITCODE -ne 0) { throw '创建或切换集成分支失败' }
+
+    git branch --list $integration
+    git branch --list $backup
+}
 ```
 
 `$backup` 是本次合并前的本地恢复点。不要删除它，直到新版本正式发布并验证稳定。
@@ -117,17 +193,24 @@ git branch --list $backup
 ### 3.3 预览上游到底更新了什么
 
 ```powershell
-git log --oneline --decorate main..upstream/main
-git diff --stat main...upstream/main
-git diff --name-status main...upstream/main
-git rev-parse --short upstream/main
+. {
+    git log --oneline --decorate main..upstream/main
+    git diff --stat main...upstream/main
+    git diff --name-status main...upstream/main
+    git rev-parse --short upstream/main
+}
 ```
 
 如果第一条日志没有输出，说明当前 `main` 已包含上游最新代码，直接删除临时分支即可：
 
 ```powershell
-git switch main
-git branch -d $integration
+. {
+    $ErrorActionPreference = 'Stop'
+    git switch main
+    if ($LASTEXITCODE -ne 0) { throw '切回 main 失败' }
+    git branch -d $integration
+    if ($LASTEXITCODE -ne 0) { throw '删除未使用的集成分支失败' }
+}
 ```
 
 有输出时继续。先阅读官方提交标题和文件名，尤其留意签名、插件保护、发布工作流、
@@ -136,16 +219,34 @@ git branch -d $integration
 ### 3.4 开始合并，但先不自动提交
 
 ```powershell
-$upstreamShort = (git rev-parse --short upstream/main).Trim()
-$mergeMessage = "chore: sync upstream/main $upstreamShort"
-git merge --no-ff --no-commit upstream/main
+. {
+    $ErrorActionPreference = 'Stop'
+    # git merge 冲突时正常返回 1，以下逻辑单独确认 MERGE_HEAD。
+    $PSNativeCommandUseErrorActionPreference = $false
+
+    $upstreamShort = (git rev-parse --short upstream/main).Trim()
+    if ($LASTEXITCODE -ne 0 -or -not $upstreamShort) { throw '无法读取 upstream/main' }
+
+    $mergeMessage = "chore: sync upstream/main $upstreamShort"
+    git merge --no-ff --no-commit upstream/main
+    $mergeExit = $LASTEXITCODE
+
+    git rev-parse -q --verify MERGE_HEAD | Out-Null
+    $hasMergeHead = $LASTEXITCODE -eq 0
+    if ($mergeExit -notin 0, 1 -or -not $hasMergeHead) {
+        throw "合并没有进入预期状态（exit=$mergeExit, MERGE_HEAD=$hasMergeHead）"
+    }
+    Write-Output '合并已进入待解决/待提交状态；尚未创建提交。'
+}
 ```
 
 出现冲突时 Git 返回非零是正常现象，不代表合并损坏。先查看状态：
 
 ```powershell
-git status --short --branch
-git diff --name-only --diff-filter=U
+. {
+    git status --short --branch
+    git diff --name-only --diff-filter=U
+}
 ```
 
 没有冲突文件时，合并内容已暂存但尚未提交，继续执行第 4 节的验证，再提交。
@@ -163,17 +264,21 @@ git diff --name-only --diff-filter=U
 查看某个冲突文件的三份内容：
 
 ```powershell
-$file = '.github/workflows/release.yml'
-git diff --cc -- $file
-git show ":1:$file"
-git show ":2:$file"
-git show ":3:$file"
+. {
+    $file = '.github/workflows/release.yml'
+    git diff --cc -- $file
+    git show ":1:$file"
+    git show ":2:$file"
+    git show ":3:$file"
+}
 ```
 
 查看合并前 Fork 中该文件的版本：
 
 ```powershell
-git show "${backup}:$file"
+. {
+    git show "${backup}:$file"
+}
 ```
 
 不要执行 `git checkout --ours .`、`git checkout --theirs .` 或复制整个目录来覆盖冲突。
@@ -185,8 +290,13 @@ git show "${backup}:$file"
 确认没有自己的有效修改后，可以接受上游版本：
 
 ```powershell
-git restore --source=upstream/main --worktree -- $file
-git add -- $file
+. {
+    $ErrorActionPreference = 'Stop'
+    git restore --source=upstream/main --worktree -- $file
+    if ($LASTEXITCODE -ne 0) { throw "无法从上游恢复 $file" }
+    git add -- $file
+    if ($LASTEXITCODE -ne 0) { throw "无法暂存 $file" }
+}
 ```
 
 如果 Fork 也曾修改该业务文件，必须手工合并，不能直接采用上游覆盖自己的功能。
@@ -205,9 +315,14 @@ git add -- $file
 若上游试图恢复官方 release 和 sha256 字段，使用合并前 Fork 版本并重新验证：
 
 ```powershell
-$file = 'tools/plugin-api/supported-ui.json'
-git restore "--source=$backup" --worktree -- $file
-git add -- $file
+. {
+    $ErrorActionPreference = 'Stop'
+    $file = 'tools/plugin-api/supported-ui.json'
+    git restore "--source=$backup" --worktree -- $file
+    if ($LASTEXITCODE -ne 0) { throw "无法从 $backup 恢复 $file" }
+    git add -- $file
+    if ($LASTEXITCODE -ne 0) { throw "无法暂存 $file" }
+}
 ```
 
 同样适合保留自己版本的还有纯新增文档和仅由 Fork 维护的说明。每次保留前仍要确认上游没有
@@ -219,15 +334,21 @@ git add -- $file
 新版为基础，再对照备份恢复 Fork 行为：
 
 ```powershell
-$file = '.github/workflows/release.yml'
-git restore --source=upstream/main --worktree -- $file
+. {
+    $ErrorActionPreference = 'Stop'
+    $file = '.github/workflows/release.yml'
+    git restore --source=upstream/main --worktree -- $file
+    if ($LASTEXITCODE -ne 0) { throw "无法取得上游版本的 $file" }
+}
 ```
 
 然后从备份和上游分别查看内容，在编辑器中逐项重新加入 Fork 行为：
 
 ```powershell
-git show "upstream/main:$file"
-git show "${backup}:$file"
+. {
+    git show "upstream/main:$file"
+    git show "${backup}:$file"
+}
 ```
 
 解决 `release.yml` 后必须逐项确认：
@@ -295,22 +416,38 @@ https://liweidee.github.io/Koreplay-market/market/catalog.json
 每次手工解决一个文件后执行：
 
 ```powershell
-git add -- $file
-git diff --name-only --diff-filter=U
+. {
+    $ErrorActionPreference = 'Stop'
+    git add -- $file
+    if ($LASTEXITCODE -ne 0) { throw "无法暂存已解决的 $file" }
+    git diff --name-only --diff-filter=U
+    if ($LASTEXITCODE -ne 0) { throw '无法检查未合并文件' }
+}
 ```
 
 重复到未合并文件列表为空。然后搜索冲突标记：
 
 ```powershell
-rg -n '^(<<<<<<< |=======$|>>>>>>> )' .github tools app-mobile README.md
+. {
+    rg -n '^(<<<<<<< |=======$|>>>>>>> )' .github tools app-mobile README.md
+    if ($LASTEXITCODE -eq 0) { throw '仍存在未解决的冲突标记' }
+    if ($LASTEXITCODE -ne 1) { throw "rg 检查异常，exit=$LASTEXITCODE" }
+    Write-Output '未发现冲突标记。'
+}
 ```
 
 预期没有输出。再检查空白错误和暂存内容：
 
 ```powershell
-git diff --check
-git diff --cached --check
-git diff --cached --stat
+. {
+    $ErrorActionPreference = 'Stop'
+    git diff --check
+    if ($LASTEXITCODE -ne 0) { throw '工作区存在空白/补丁格式错误' }
+    git diff --cached --check
+    if ($LASTEXITCODE -ne 0) { throw '暂存区存在空白/补丁格式错误' }
+    git diff --cached --stat
+    if ($LASTEXITCODE -ne 0) { throw '无法读取暂存区差异' }
+}
 ```
 
 ## 5. 合并后验证
@@ -318,28 +455,52 @@ git diff --cached --stat
 先运行与 Fork 改造直接相关的回归测试：
 
 ```powershell
-python tools/ci/test-release-metadata.py
-python tools/ci/test-release-baseline.py
-python tools/ci/test-sync-public-market.py
-python tools/ci/test-mobile-release.py
-python tools/ci/test-protection.py
-python tools/ci/test-plugin-inputs.py
-python tools/ci/test-plugin-reuse.py
+. {
+    $ErrorActionPreference = 'Stop'
+    $tests = @(
+        'tools/ci/test-release-metadata.py'
+        'tools/ci/test-release-baseline.py'
+        'tools/ci/test-sync-public-market.py'
+        'tools/ci/test-mobile-release.py'
+        'tools/ci/test-protection.py'
+        'tools/ci/test-plugin-inputs.py'
+        'tools/ci/test-plugin-reuse.py'
+    )
+    foreach ($test in $tests) {
+        Write-Host "Running $test"
+        python $test
+        if ($LASTEXITCODE -ne 0) { throw "测试失败：$test（exit=$LASTEXITCODE）" }
+    }
+}
 ```
 
 测试若提示缺少 `cryptography`，按 CI 固定版本安装后重跑：
 
 ```powershell
-python -m pip install 'cryptography==48.0.0'
+. {
+    python -m pip install 'cryptography==48.0.0'
+    if ($LASTEXITCODE -ne 0) { throw '安装 cryptography 失败' }
+}
 ```
 
 检查关键策略仍然存在：
 
 ```powershell
-rg -n 'name: Build self-signed fork release' .github/workflows/release.yml
-rg -n 'workflow_run:|KOREPLAY_MARKET_TOKEN|--skip-if-no-release' .github/workflows/sync-public-market.yml
-rg -n '"mode": "none"' tools/plugin-api/supported-ui.json
-rg -n 'liweidee/Koreplay-market/market/catalog.json' app-mobile/src/main/java/com/github/tvbox/osc/mobile/plugins/market/MarketRepository.kt
+. {
+    $ErrorActionPreference = 'Stop'
+    $checks = @(
+        @('name: Build self-signed fork release', '.github/workflows/release.yml'),
+        @('workflow_run:|KOREPLAY_MARKET_TOKEN|--skip-if-no-release', '.github/workflows/sync-public-market.yml'),
+        @('"mode": "none"', 'tools/plugin-api/supported-ui.json'),
+        @('liweidee/Koreplay-market/market/catalog.json', 'app-mobile/src/main/java/com/github/tvbox/osc/mobile/plugins/market/MarketRepository.kt')
+    )
+    foreach ($check in $checks) {
+        $pattern = $check[0]
+        $path = $check[1]
+        rg -n -- $pattern $path
+        if ($LASTEXITCODE -ne 0) { throw "关键 Fork 策略缺失：$path / $pattern" }
+    }
+}
 ```
 
 本机没有 Android SDK 时，不必为合并强行在 Windows 上跑 APK 构建；完整原生编译由
@@ -348,20 +509,32 @@ GitHub Actions 验证。但上面的发布策略测试必须在本机或等价�
 全部通过后提交这次合并且不要使用 amend 改掉已有 Fork 提交：
 
 ```powershell
-git commit -m $mergeMessage
+. {
+    $ErrorActionPreference = 'Stop'
+    if (-not $mergeMessage) { throw '缺少 $mergeMessage；请先执行 3.4 的合并代码块' }
+    git commit -m $mergeMessage
+    if ($LASTEXITCODE -ne 0) { throw '提交上游合并失败' }
+}
 ```
 
 确认提交图中同时保留 Fork 历史和上游新提交：
 
 ```powershell
-git log --oneline --decorate --graph -12
-git status --short --branch
+. {
+    git log --oneline --decorate --graph -12
+    git status --short --branch
+}
 ```
 
 可先把集成分支推送到 origin 作为远端备份：
 
 ```powershell
-git push -u origin $integration
+. {
+    $ErrorActionPreference = 'Stop'
+    if (-not $integration) { throw '缺少 $integration；请先执行 3.2 的代码块' }
+    git push -u origin $integration
+    if ($LASTEXITCODE -ne 0) { throw '推送集成分支失败' }
+}
 ```
 
 该分支名不符合发布工作流的 `main` 限制，推送它不会触发正式发布。
@@ -371,10 +544,22 @@ git push -u origin $integration
 本地测试通过后，将集成分支快进到 `main`：
 
 ```powershell
-git switch main
-git pull --ff-only origin main
-git merge --ff-only $integration
-git push origin main
+. {
+    $ErrorActionPreference = 'Stop'
+    if (-not $integration) { throw '缺少 $integration；请先执行 3.2 的代码块' }
+
+    git switch main
+    if ($LASTEXITCODE -ne 0) { throw '切换 main 失败' }
+
+    git pull --ff-only origin main
+    if ($LASTEXITCODE -ne 0) { throw 'origin/main 已变化，停止快进' }
+
+    git merge --ff-only $integration
+    if ($LASTEXITCODE -ne 0) { throw '集成分支无法快进到 main，停止推送' }
+
+    git push origin main
+    if ($LASTEXITCODE -ne 0) { throw '推送 main 失败；不要强推，先检查远端' }
+}
 ```
 
 如果最后一步提示远端已有新提交，立即停止。回到集成分支把最新 `main` 合进来、重新测试，
@@ -399,7 +584,10 @@ git push origin main
 注意：当前 `VersionName` 是 `2.0.0`；每次同步上游后查看：
 
 ```powershell
-rg -n "versionName '" app-mobile/build.gradle
+. {
+    rg -n "versionName '" app-mobile/build.gradle
+    if ($LASTEXITCODE -ne 0) { throw '未找到 versionName' }
+}
 ```
 
 验证构建必须成功。它不会创建正式 Release；若当前还没有任何正式 `fork.N`，自动市场同步
@@ -442,8 +630,14 @@ rg -n "versionName '" app-mobile/build.gradle
 `main` 没动，不需要回滚：
 
 ```powershell
-git switch main
-git branch -D $integration
+. {
+    $ErrorActionPreference = 'Stop'
+    if (-not $integration) { throw '缺少 $integration；请先执行 3.2 的代码块' }
+    git switch main
+    if ($LASTEXITCODE -ne 0) { throw '切换 main 失败' }
+    git branch -D $integration
+    if ($LASTEXITCODE -ne 0) { throw '删除本地集成分支失败' }
+}
 ```
 
 保留 `$backup` 和上游引用，修复后再重新创建集成分支。
@@ -454,11 +648,26 @@ git branch -D $integration
 的第一父提交是原 Fork，第二父提交是上游：
 
 ```powershell
-$mergeCommit = (git rev-parse HEAD).Trim()
-git switch main
-git pull --ff-only origin main
-git revert -m 1 $mergeCommit
-git push origin main
+. {
+    $ErrorActionPreference = 'Stop'
+    # 若当前 HEAD 就是待撤销的上游合并提交，先记录其哈希。
+    $mergeCommit = (git rev-parse HEAD).Trim()
+    if ($LASTEXITCODE -ne 0 -or -not $mergeCommit) { throw '无法读取合并提交' }
+
+    git switch main
+    if ($LASTEXITCODE -ne 0) { throw '切换 main 失败' }
+
+    git pull --ff-only origin main
+    if ($LASTEXITCODE -ne 0) { throw '更新 main 失败' }
+
+    git revert --no-edit -m 1 $mergeCommit
+    if ($LASTEXITCODE -ne 0) {
+        throw 'revert 失败或产生冲突；解决并 git add 后执行 git revert --continue，完成前不要推送'
+    }
+
+    git push origin main
+    if ($LASTEXITCODE -ne 0) { throw '推送回滚提交失败；不要强推' }
+}
 ```
 
 不要使用 `git reset --hard` 后强推公共 `main`。
@@ -481,7 +690,12 @@ git push origin main
 恢复点和 Git 历史：
 
 ```powershell
-git branch -d $integration
+. {
+    $ErrorActionPreference = 'Stop'
+    if (-not $integration) { throw '缺少 $integration；请先执行 3.2 的代码块' }
+    git branch -d $integration
+    if ($LASTEXITCODE -ne 0) { throw '删除本地集成分支失败' }
+}
 ```
 
 不要删除：
