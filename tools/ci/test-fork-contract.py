@@ -44,14 +44,6 @@ class ForkContractTests(unittest.TestCase):
         )
         self.assertTrue(any("工作流名称" in error for error in self.validate({path: changed})))
 
-    def test_release_workflow_cannot_drop_contract_gate(self):
-        path = ".github/workflows/release.yml"
-        changed = self.baseline[path].replace(
-            "run: python3 tools/ci/verify-fork-contract.py",
-            "run: echo skipped-contract",
-        )
-        self.assertTrue(any("发布前必须调用 Fork 合同检查" in error for error in self.validate({path: changed})))
-
     def test_fork_pkcs12_path_cannot_revert_to_jks(self):
         path = "tools/ci/prepare-signing.py"
         changed = self.baseline[path].replace("koreplay-release.p12", "koreplay-release.jks")
@@ -91,11 +83,6 @@ class ForkContractTests(unittest.TestCase):
         path = "tools/ci/verify-upgrade.py"
         changed = self.baseline[path] + "\nOFFICIAL_ARCHIVE = 'Koreplay-site'\n"
         self.assertTrue(any("官方签名历史插件" in error for error in self.validate({path: changed})))
-
-    def test_remote_guard_cannot_request_write_permissions(self):
-        path = ".github/workflows/fork-guard.yml"
-        changed = self.baseline[path].replace("contents: read", "contents: write")
-        self.assertTrue(any("只读权限" in error for error in self.validate({path: changed})))
 
     def test_official_market_cannot_replace_default(self):
         path = (

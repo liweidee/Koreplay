@@ -20,7 +20,6 @@ REQUIRED = (
     "app-mobile/src/main/java/com/github/tvbox/osc/mobile/plugins/market/MarketRepository.kt",
     ".github/workflows/release.yml",
     ".github/workflows/sync-public-market.yml",
-    ".github/workflows/fork-guard.yml",
     ".githooks/pre-commit",
     "tools/plugin-api/supported-ui.json",
     "tools/ci/release-metadata.py",
@@ -100,11 +99,6 @@ def validate(contents: dict[str, str], paths: list[str], staged: bool) -> list[s
         "必须限制只能从 liweidee/Koreplay 发布",
     )
     require(release, r"koreplay-release\.p12", "临时签名文件必须保持 PKCS12")
-    require(
-        release,
-        r"python3 tools/ci/verify-fork-contract\.py",
-        "发布前必须调用 Fork 合同检查",
-    )
     require(release, r"if ! dedicated=", "独立工具链标签不存在时不得退出")
     require(release, r"if ! name=", "遍历工具链 Release 时遇到 404 不得退出")
     if has(r"(?m)^\s{2}publish-site:\s*$", contents.get(release, "")):
@@ -247,19 +241,6 @@ def validate(contents: dict[str, str], paths: list[str], staged: bool) -> list[s
         r"test_no_formal_release_has_a_distinct_skip_signal",
         "市场测试必须覆盖自动触发无正式版跳过",
     )
-
-    guard_workflow = ".github/workflows/fork-guard.yml"
-    require(
-        guard_workflow,
-        r"python3 tools/ci/verify-fork-contract\.py",
-        "远端 Fork guard 必须运行合同检查",
-    )
-    require(
-        guard_workflow,
-        r"python3 tools/ci/test-fork-contract\.py",
-        "远端 Fork guard 必须运行门禁正反例测试",
-    )
-    require(guard_workflow, r"contents:\s*read", "远端 guard 只能具有只读权限")
 
     hook = ".githooks/pre-commit"
     require(hook, r"verify-fork-contract\.py", "本地提交 hook 必须调用合同检查")

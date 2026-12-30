@@ -28,9 +28,8 @@
 
 | 文件 | 级别 | 必须保留的 Fork 行为 | 被覆盖后的后果 |
 | --- | --- | --- | --- |
-| `.github/workflows/release.yml` | P0 | 工作流名 `Build self-signed fork release`；仅 `liweidee/Koreplay` 可发布；签名前调用合同；PKCS12 临时文件；可选工具链缺失时继续；无官方站点部署 | 可能向官方目标发布、首次构建 404、标签规则失效或市场无法自动触发 |
+| `.github/workflows/release.yml` | P0 | 工作流名 `Build self-signed fork release`；仅 `liweidee/Koreplay` 可发布；PKCS12 临时文件；可选工具链缺失时继续；无官方站点部署 | 可能向官方目标发布、首次构建 404、标签规则失效或市场无法自动触发 |
 | `.github/workflows/sync-public-market.yml` | P0 | `workflow_run` 监听发布工作流；目标 `liweidee/Koreplay-market`；仓库级 `KOREPLAY_MARKET_TOKEN`；无正式版时跳过；不挂签名 Environment | 市场不再同步、写错仓库、令牌缺失，或签名 Environment 权限扩大 |
-| `.github/workflows/fork-guard.yml` | P1 | 在 PR、推送和手动触发时只读运行合同与正反例测试 | 绕过本地 hook 的远端错误不再可见 |
 | `.githooks/pre-commit` | P0 | 固定校验器哈希、跨平台选择 Python、只检查暂存区 | 本地提交失去自动防线 |
 | `tools/ci/verify-fork-contract.py` | P0 | Fork 特有的发布/市场边界、CI 适配语义和敏感文件合同 | 自动门禁失去判定依据或放过关键覆盖 |
 | `tools/ci/test-fork-contract.py` | P1 | 正向兼容扩展通过、关键覆盖被拒绝的反例测试 | 无法发现门禁误放行或过度拦截 |
@@ -96,10 +95,9 @@ git config core.hooksPath .githooks && git update-index --chmod=+x .githooks/pre
 hook 在启动校验器前还会核对 `verify-fork-contract.py` 的规范化 SHA-256，防止校验器
 本身被静默替换；经审查要修改合同时，必须同时运行正反例测试并更新 hook 中的哈希。
 
-发布工作流的 `prepare` 在读取 Release 元数据前自动调用同一脚本；独立的
-`Fork contract guard` 工作流也会在 PR、推送 `main` 和手动触发时以只读权限检查。
-仍不需要配置 PR 或 GitHub Ruleset，正常的人工验证、正式发布步骤不变。本地门禁用于
-尽早阻止误提交，远端两层用于发现绕过或漏检，均不替代下方 A–E 完整门禁。
+门禁只在本地 `git commit` 运行一次，不新增 GitHub Actions 工作流，不读取签名 Secret，
+也不改变人工验证和正式发布步骤。未启用 Git hooks 的克隆不在自动化保护范围内。
+下方 A–E 是人工执行上游同步时的完整核对流程，本次修复不影响原有 Actions。
 
 ### Gate A：合并前
 

@@ -16,7 +16,7 @@ if [ -z "$python_bin" ]; then
 fi
 
 contract_file="$repo_root/tools/ci/verify-fork-contract.py"
-expected_contract_sha256='39f16d6caf23f27bc01ec715f338ee5e11c4feb623e76798f6d787887f0c4837'
+expected_contract_sha256='e30def8151f16b7f366606533abbf697ff87c06bf0ffc3f44a8e1cfa7d66f2a1'
 actual_contract_sha256=$(
     "$python_bin" -c 'import hashlib, pathlib, sys; data = pathlib.Path(sys.argv[1]).read_bytes().replace(b"\r\n", b"\n"); print(hashlib.sha256(data).hexdigest())' "$contract_file"
 )
