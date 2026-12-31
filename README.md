@@ -308,6 +308,33 @@ flowchart TD
 
 </details>
 
+## 流量与下载统计
+
+> [!NOTE]
+> 以下所有数据均由 GitHub API 与实时统计服务动态生成，自动随版本发布与下载实时更新；应用内插件市场的本体更新与插件安装次数会单独统计并实时汇总。
+
+<div align="center">
+
+<a href="https://github.com/ingriddaleusag-dotcom/Koreplay/releases">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://koreplay-stats.dsglyy.xyz/card.svg?repo=android&amp;theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://koreplay-stats.dsglyy.xyz/card.svg?repo=android&amp;theme=light" />
+    <img alt="Koreplay 实时数据概览" src="https://koreplay-stats.dsglyy.xyz/card.svg?repo=android&amp;theme=light" width="840" />
+  </picture>
+</a>
+
+### Star 增长趋势
+
+<a href="https://star-history.com/#ingriddaleusag-dotcom/Koreplay&Date">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=ingriddaleusag-dotcom/Koreplay&type=Date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=ingriddaleusag-dotcom/Koreplay&type=Date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=ingriddaleusag-dotcom/Koreplay&type=Date" width="680" />
+ </picture>
+</a>
+
+</div>
+
 ## 反馈与贡献
 
 **报告问题**　自签名构建请在本仓库的 [Issues](https://github.com/liweidee/Koreplay/issues) 搜索并反馈，不要提交到 Koreplay 官方项目。新建问题时，请附上复现步骤、预期和实际结果、本体与插件版本、Android 版本及 ABI。可在「设置 → 服务与存储 → 日志与诊断」获取日志，分享前请移除账号、Cookie、令牌、授权链接和私有接口地址。
